@@ -4851,7 +4851,7 @@ ${normalizedCss}
 				});
 		});
 
-		const aePlugin = (this.app as unknown as {
+		const aePlugins = (this.app as unknown as {
 			plugins?: {
 				plugins?: Record<
 					string,
@@ -4861,7 +4861,8 @@ ${normalizedCss}
 					}
 				>;
 			};
-		})?.plugins?.plugins?.['anki-embed'];
+		})?.plugins?.plugins;
+		const aePlugin = aePlugins?.['anki-embed-revamped'] ?? aePlugins?.['anki-embed'];
 		const activeDeck = this.config.deck || card.deckName;
 		if (activeDeck && aePlugin?.syncCachedDeck) {
 			menu.addItem((item) => {

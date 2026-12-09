@@ -1,6 +1,17 @@
-# Obsidian Anki Embed
+# Anki Embed Revamped
+
+> Forked from and built on the original **[Anki Embed](https://github.com/devsdocs/anki_embed)** by **devsdocs**.
 
 Review Anki flashcards inside Obsidian notes or a full workspace tab, link cards to notes, and sync offline markdown/cached decks via [AnkiConnect](https://git.sr.ht/~foosoft/anki-connect).
+
+## What's Changed from Original Anki Embed
+
+- **Cached Decks (Offline & Markdown):** Added `src/cached/` supporting both JSON snapshots of external Anki decks (`_data/anki-quiz/`) and Obsidian-native markdown decks (`Quiz/Decks/`, `#quiz` notes, or a configured **Cached deck folder**) with zero duplicate JSON copies.
+- **Two-Way Cached Sync + Auto-Sync:** Added `Sync cached deck with Anki` (creates missing `"Obsidian Quiz"` notes in Anki, pushes offline FSRS progress, pulls Anki-side reviews back) plus `src/auto-sync.ts` for interval/on-open AnkiWeb syncing.
+- **Obsidian-Native Inline Embed UI:** Redesigned inline ```` ```anki ```` note embeds with a compact header/footer, constant `300px` card height (keeping original Anki card CSS), a floating `↓` scroll indicator, and a direct **Open in Anki Browser** (`search`) header button.
+- **Streamlined Mirror vs Independent Mode:** Replaced multi-button deck-conflict prompts with a 2-choice **Mirror Anki** vs **Independent** flow, and auto-starts when Anki and Obsidian already have the same deck open.
+- **Unified Sync Commands & Shared Link Service:** Deduplicated and standardized cloud (`Sync Anki with AnkiWeb`) vs cached (`Sync cached deck with Anki`) commands, and extracted `findLinkedNotesForCard()` into `src/link-service.ts`.
+- **Queue-Safe Fallbacks:** Gracefully falls back to `setDueDate` when AnkiConnect rejects `answerCards` with `not at top of queue`.
 
 ## Quick Start (60 seconds)
 

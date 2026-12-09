@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-anki-embed-revamped",
-	"version": "1.0.19",
+	"version": "1.0.20",
 	"description": "Embed interactive Anki flashcard decks inside notes via AnkiConnect.",
 	"main": "main.js",
 	"type": "module",

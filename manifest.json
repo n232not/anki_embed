@@ -1,7 +1,7 @@
 {
 	"id": "anki-embed-revamped",
 	"name": "Anki Embed Revamped",
-	"version": "1.0.19",
+	"version": "1.0.20",
 	"minAppVersion": "1.13.0",
 	"description": "Embed interactive Anki flashcard decks inside notes via AnkiConnect, with cached/markdown deck sync and an Obsidian-native inline UI.",
 	"author": "n232not (based on devsdocs)",

@@ -10,8 +10,7 @@ Review Anki flashcards inside Obsidian notes or a full workspace tab, link cards
 - **Two-Way Cached Sync + Auto-Sync:** Added `Sync cached deck with Anki` (creates missing `"Obsidian Quiz"` notes in Anki, pushes offline FSRS progress, pulls Anki-side reviews back) plus `src/auto-sync.ts` for interval/on-open AnkiWeb syncing.
 - **Obsidian-Native Inline Embed UI:** Redesigned inline ```` ```anki ```` note embeds with a compact header/footer, constant `300px` card height (keeping original Anki card CSS), a floating `↓` scroll indicator, and a direct **Open in Anki Browser** (`search`) header button.
 - **Streamlined Mirror vs Independent Mode:** Replaced multi-button deck-conflict prompts with a 2-choice **Mirror Anki** vs **Independent** flow, and auto-starts when Anki and Obsidian already have the same deck open.
-- **Unified Sync Commands & Shared Link Service:** Deduplicated and standardized cloud (`Sync Anki with AnkiWeb`) vs cached (`Sync cached deck with Anki`) commands, and extracted `findLinkedNotesForCard()` into `src/link-service.ts`.
-- **Queue-Safe Fallbacks:** Gracefully falls back to `setDueDate` when AnkiConnect rejects `answerCards` with `not at top of queue`.
+- **Card-to-Note Linking:** Link Anki cards directly to Obsidian notes via `linked-cards` frontmatter, `obsidian://anki-card?cardId=...` backlinks, or `anki-tags` (with hierarchical subtag matching), backed by a shared `findLinkedNotesForCard()` service in `src/link-service.ts`.
 
 ## Quick Start (60 seconds)
 

@@ -12,6 +12,16 @@ Review Anki flashcards inside Obsidian notes or a full workspace tab, link cards
 - **Streamlined Mirror vs Independent Mode:** Replaced multi-button deck-conflict prompts with a 2-choice **Mirror Anki** vs **Independent** flow, and auto-starts when Anki and Obsidian already have the same deck open.
 - **Card-to-Note Linking:** Link Anki cards directly to Obsidian notes via `linked-cards` frontmatter, `obsidian://anki-card?cardId=...` backlinks, or `anki-tags` (with hierarchical subtag matching), backed by a shared `findLinkedNotesForCard()` service in `src/link-service.ts`.
 
+## Images:
+<img width="3414" height="2164" alt="image" src="https://github.com/user-attachments/assets/a4b0ae13-6fc0-4407-9e4a-7cfae6236e44" />
+
+<img width="3420" height="2146" alt="image" src="https://github.com/user-attachments/assets/b0fc0785-3191-4034-8323-303fea086bd6" />
+
+<img width="3420" height="2088" alt="image" src="https://github.com/user-attachments/assets/0af0125f-fb78-432d-beb1-6ca6488dcf14" />
+
+
+
+
 ## Quick Start (60 seconds)
 
 1. Open **Anki** desktop with **AnkiConnect** installed (add-on code `2055492159`).

@@ -159,6 +159,18 @@ export interface AnkiEmbedSettings {
 	cardExportFolder: string;
 	enableLearningMode: boolean;
 	learningOrder: LearningOrder;
+	/** Sync the Anki collection every this many minutes; 0 turns it off. */
+	autoSyncIntervalMinutes: number;
+	/** Sync the Anki collection before a deck session starts. */
+	syncOnDeckOpen: boolean;
+	/** Open notes created from a card side by side with the review instead of in a new tab. */
+	openCreatedNoteSideBySide: boolean;
+	/** Optional vault folder of markdown notes used as cached decks (also scans Quiz/Decks/ and #quiz). */
+	markdownQuizRoot: string;
+	/** Optional Anki deck prefix for markdown cached decks. */
+	markdownQuizDeckPrefix: string;
+	/** Stable per-install id for the offline review log file name. */
+	deviceId: string;
 }
 
 export const DEFAULT_SETTINGS: AnkiEmbedSettings = {
@@ -196,6 +208,12 @@ export const DEFAULT_SETTINGS: AnkiEmbedSettings = {
 	cardExportFolder: '',
 	enableLearningMode: true,
 	learningOrder: 'due-new-future',
+	autoSyncIntervalMinutes: 0,
+	syncOnDeckOpen: false,
+	openCreatedNoteSideBySide: false,
+	markdownQuizRoot: '',
+	markdownQuizDeckPrefix: '',
+	deviceId: '',
 };
 
 export const VIEW_TYPE_ANKI_EMBED = 'anki-embed-view';

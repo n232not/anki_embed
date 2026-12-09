@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { parseDeckConfig, parsePastedAnkiText } from '../src/parser';
 import { AnkiClient } from '../src/anki-client';
+import { AutoSync } from '../src/auto-sync';
 import {
 	checkFrontmatterForCardId,
 	extractAnkiTagsFromNote,
@@ -548,6 +549,56 @@ void (async () => {
 	process.exit(1);
 });
 
+// 11c. AutoSync: no overlapping syncs, minimum gap, skip while reviewing, failures, timeout
+void (async () => {
+	const makeSync = (opts: { reviewing?: boolean; fail?: boolean; slowMs?: number } = {}) => {
+		const calls: string[] = [];
+		const client = new AnkiClient();
+		client.request = (async (action: string) => {
+			calls.push(action);
+			if (action === 'guiReviewActive') return opts.reviewing ?? false;
+			if (action === 'sync') {
+				if (opts.slowMs) await new Promise((r) => setTimeout(r, opts.slowMs));
+				if (opts.fail) throw new Error('auth not configured');
+				return null;
+			}
+			return null;
+		}) as AnkiClient['request'];
+		let clock = 1_000_000;
+		const sync = new AutoSync(client, () => clock, (fn, ms) => { setTimeout(fn, ms); });
+		return { sync, calls, advance: (ms: number) => { clock += ms; } };
+	};
+
+	// Two requests at once share one sync
+	const a = makeSync({ slowMs: 20 });
+	const [r1, r2] = await Promise.all([a.sync.sync(), a.sync.sync()]);
+	assert.deepStrictEqual([r1, r2], ['synced', 'synced']);
+	assert.deepStrictEqual(a.calls, ['sync']);
+
+	// Minimum gap: skipped right after a sync, runs again once the gap has passed
+	assert.strictEqual(await a.sync.sync({ minGapMs: 60_000 }), 'skipped');
+	a.advance(61_000);
+	assert.strictEqual(await a.sync.sync({ minGapMs: 60_000 }), 'synced');
+	assert.deepStrictEqual(a.calls, ['sync', 'sync']);
+
+	// Skipped while Anki desktop is reviewing
+	const b = makeSync({ reviewing: true });
+	assert.strictEqual(await b.sync.sync({ skipIfReviewing: true }), 'skipped');
+	assert.deepStrictEqual(b.calls, ['guiReviewActive']);
+
+	// Failure is reported with its message
+	const c = makeSync({ fail: true });
+	assert.strictEqual(await c.sync.sync(), 'failed');
+	assert.strictEqual(c.sync.lastError, 'auth not configured');
+
+	// Timeout stops waiting without failing
+	const d = makeSync({ slowMs: 50 });
+	assert.strictEqual(await d.sync.sync({ timeoutMs: 5 }), 'skipped');
+})().catch((err: unknown) => {
+	console.error(err);
+	process.exit(1);
+});
+
 // 12. linkTagToNote frontmatter plural property & migration tests
 void (async () => {
 	const mockFile = { path: 'Notes/Heart.md', basename: 'Heart' } as unknown as import('obsidian').TFile;
@@ -719,8 +770,8 @@ learning_order: due-new-future
 	assert.ok(cssContent.includes('.anki-links-meta-row'), 'Has links meta row style');
 	assert.ok(deckPlayerContent.includes('anki-links-meta-row'), 'Uses metaRow in deck player');
 	assert.ok(deckPlayerContent.includes('promptDeckReviewMode'), 'Has promptDeckReviewMode method');
-	assert.ok(deckPlayerContent.includes('Anki is reviewing a different deck'), 'Has deck switch warning header');
-	assert.ok(deckPlayerContent.includes('Turning it on now will switch decks.'), 'Warns that going live switches decks');
+	assert.ok(deckPlayerContent.includes('Anki has "${shortAnki}" open'), 'Has deck switch warning header');
+	assert.ok(deckPlayerContent.includes('Switch Anki to "${shortMine}" to mirror it, or review "${shortMine}" independently.'), 'Explains mirror vs independent choice');
 	assert.ok(deckPlayerContent.includes('await this.switchToLiveMode(selectedDeck);'), 'Mode select live option uses switchToLiveMode');
 	assert.ok(deckPlayerContent.includes('void this.startDeckFromPicker(selectedDeck);'), 'Deck picker start checks for a conflict with the live Anki deck');
 	assert.ok(deckPlayerContent.includes('onOffline: () => begin(false),'), 'Deck picker conflict offers offline review');
@@ -734,10 +785,9 @@ learning_order: due-new-future
 	assert.ok(cssContent.includes('.anki-mismatch-icon-badge'), 'Has red alert circle icon badge');
 	assert.ok(deckPlayerContent.includes('rollupDeckNodeCounts'), 'Has subdeck node counts rollup');
 	assert.ok(deckPlayerContent.includes('nodeCountsMap'), 'Uses node counts map for deck tree nodes');
-	assert.ok(deckPlayerContent.includes('Anki desktop has a different deck open'), 'Has start screen deck mismatch title');
-	assert.ok(deckPlayerContent.includes('text: `Switch to ${shortAnki}`'), 'Has switch to Anki deck button');
-	assert.ok(deckPlayerContent.includes('text: `Open ${shortChosen} in Anki`'), 'Has open chosen deck in Anki button');
-	assert.ok(deckPlayerContent.includes('text: `Review ${shortChosen} offline`'), 'Has review offline button');
+	assert.ok(deckPlayerContent.includes('Anki has "${shortAnki}" open'), 'Has start screen deck mismatch title');
+	assert.ok(deckPlayerContent.includes('text: `Switch Anki to ${shortChosen}`'), 'Has switch Anki to chosen deck button');
+	assert.ok(deckPlayerContent.includes('text: `Review ${shortChosen} independently`'), 'Has review independently button');
 	assert.ok(deckPlayerContent.includes('renderStartScreenLive(currentCard, chosenDeck)'), 'Calls start screen with mismatch deck');
 
 	// Verify command palette and fullscreen toast notice support
@@ -763,15 +813,15 @@ learning_order: due-new-future
 	assert.ok(deckPlayerContent.includes('await this.client.getCardTags(cardId)'), 'Real card tags are loaded from the note');
 	assert.ok(deckPlayerContent.includes("Couldn't save your answer to Anki, so this card wasn't graded."), 'Failed offline answers are reported');
 	assert.ok(deckPlayerContent.includes('if (this.isSavingAnswer) return;'), 'A second key press cannot grade a card twice while saving');
+	assert.ok(deckPlayerContent.includes('if (this.settings.syncOnDeckOpen) {'), 'Deck sessions can sync with AnkiWeb first');
+	assert.ok(deckPlayerContent.includes('if (this.settings.openCreatedNoteSideBySide) {\n\t\t\t\tawait this.openNoteBesideReview(file);'), 'Created notes can open side by side');
 	assert.ok(!/void this\.client\.answerCard\(/.test(deckPlayerContent), 'Browse mode no longer records answers in Anki');
 	const ankiClientContent = fs.readFileSync(path.join(__dirname, '../src/anki-client.ts'), 'utf8');
 	assert.ok(ankiClientContent.includes('await this.getNotesInfo([info.note])'), 'getCardTags reads tags from notesInfo');
 	assert.ok(cssContent.includes('.anki-start-actions,'), 'Has start screen actions container style');
 	assert.ok(cssContent.includes('.anki-start-btn,'), 'Has equal-width start button style');
-	assert.ok(deckPlayerContent.includes("cls: 'anki-start-actions'"), 'Wraps start buttons in anki-start-actions');
-	assert.ok(deckPlayerContent.includes("cls: 'anki-embed-flip-btn anki-start-btn'"), 'Start synced session has anki-start-btn class');
-	assert.ok(deckPlayerContent.includes("cls: 'anki-embed-btn-secondary anki-start-btn'"), 'Switch to offline mode has anki-start-btn class');
-	assert.ok(deckPlayerContent.includes("cls: 'anki-embed-btn-secondary anki-start-btn anki-start-back-btn'"), 'Back button has anki-start-btn class');
+	assert.ok(deckPlayerContent.includes("cls: 'anki-mismatch-actions'"), 'Wraps mismatch buttons in anki-mismatch-actions');
+	assert.ok(deckPlayerContent.includes('this.hasStarted = true;\n\t\t\tvoid this.renderCurrentCard();'), 'Auto-starts when Anki and Obsidian decks match');
 })();
 
 console.log('✅ All verification tests passed successfully!');

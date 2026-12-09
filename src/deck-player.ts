@@ -1,6 +1,7 @@
 import { sanitizeHTMLToDom, Notice, Menu, setTooltip, TFile, setIcon, Component, MarkdownRenderer } from 'obsidian';
 import type { App, EventRef } from 'obsidian';
 import { AnkiClient } from './anki-client';
+import { getAutoSync } from './auto-sync';
 import {
 	checkFrontmatterForCardId,
 	extractAnkiTagsFromNote,
@@ -18,6 +19,7 @@ import {
 	sortCardsForLearningMode,
 } from './card-html';
 import {
+	findLinkedNotesForCard,
 	linkCardToNote,
 	linkTagToNote,
 	unlinkCardFromNote,
@@ -652,6 +654,15 @@ export class DeckPlayer {
 		this.sessionStats = { again: 0, hard: 0, good: 0, easy: 0 };
 		this.renderLoading();
 
+		if (this.settings.syncOnDeckOpen) {
+			// Refreshes and mode switches reload too, so skip if a sync just finished.
+			const result = await getAutoSync(this.client).sync({ minGapMs: 60_000, skipIfReviewing: true, timeoutMs: 20_000 });
+			if (requestId !== this.loadRequestId) return;
+			if (result === 'failed') {
+				new Notice(`Anki sync failed, showing cards from your last sync: ${getAutoSync(this.client).lastError ?? ''}`);
+			}
+		}
+
 		if (this.isLiveSync) {
 			this.startLiveSyncWatcher();
 			await this.loadLiveCards(requestId);
@@ -875,12 +886,12 @@ export class DeckPlayer {
 		this.renderHeader('Live reviewer');
 
 		const body = this.container.createDiv({ cls: 'anki-embed-empty' });
-		body.createDiv({ text: '⚡ Live sync: Anki desktop is not currently in review mode.' });
+		body.createDiv({ text: '⚡ Mirror: Anki desktop is not currently in review mode.' });
 
 		const hint = body.createDiv({ cls: 'anki-embed-empty-hint', attr: { style: 'margin-top: 8px; font-size: 0.9em; opacity: 0.8;' } });
 		hint.setText(this.config.deck
-			? `Start reviewing "${this.config.deck}" in Anki or choose an option below:`
-			: 'Open a deck for review in Anki desktop to mirror it here, or switch to offline mode:');
+			? `Start reviewing "${this.config.deck}" in Anki or switch to independent mode:`
+			: 'Open a deck in Anki desktop to mirror it here, or switch to independent mode:');
 
 		const actions = body.createDiv({ cls: 'anki-embed-actions', attr: { style: 'margin-top: 14px; justify-content: center; gap: 8px; flex-wrap: wrap;' } });
 		if (this.config.deck) {
@@ -937,44 +948,21 @@ export class DeckPlayer {
 		const startDiv = this.container.createDiv({ cls: 'anki-embed-completed' });
 
 		if (hasMismatch && chosenDeck) {
-			const iconBadge = startDiv.createDiv({ cls: 'anki-mismatch-icon-badge' });
-			setIcon(iconBadge, 'alert-circle');
-
-			startDiv.createEl('h3', { cls: 'anki-mismatch-title', text: 'Anki desktop has a different deck open' });
-
 			const shortAnki = ankiDeck.split('::').pop() ?? ankiDeck;
 			const shortChosen = chosenDeck.split('::').pop() ?? chosenDeck;
 
-			const desc = startDiv.createDiv({ cls: 'anki-deck-mismatch-desc' });
-
-			const ankiRow = desc.createDiv({ cls: 'anki-deck-mismatch-item is-anki' });
-			const ankiMeta = ankiRow.createDiv({ cls: 'anki-mismatch-meta' });
-			ankiMeta.createSpan({ cls: 'anki-mismatch-tag is-red', text: 'Anki app' });
-			ankiMeta.createSpan({ cls: 'anki-deck-mismatch-label', text: 'Active deck' });
-			ankiRow.createSpan({
-				cls: 'anki-deck-mismatch-value is-anki',
-				text: shortAnki,
-				attr: { title: ankiDeck },
-			});
-
-			desc.createDiv({ cls: 'anki-deck-mismatch-divider' });
-
-			const chosenRow = desc.createDiv({ cls: 'anki-deck-mismatch-item' });
-			const chosenMeta = chosenRow.createDiv({ cls: 'anki-mismatch-meta' });
-			chosenMeta.createSpan({ cls: 'anki-mismatch-tag', text: 'Obsidian' });
-			chosenMeta.createSpan({ cls: 'anki-deck-mismatch-label', text: 'Selected deck' });
-			chosenRow.createSpan({
-				cls: 'anki-deck-mismatch-value',
-				text: shortChosen,
-				attr: { title: chosenDeck },
+			startDiv.createEl('h3', { cls: 'anki-mismatch-title', text: `Anki has "${shortAnki}" open` });
+			startDiv.createEl('p', {
+				attr: { style: 'margin: 4px 0 12px; opacity: 0.8; font-size: 0.9em;' },
+				text: `Mirror mode can only show Anki's active deck. Switch Anki to "${shortChosen}" or review it independently.`,
 			});
 
 			const actions = startDiv.createDiv({ cls: 'anki-mismatch-actions' });
 
 			const openMineBtn = actions.createEl('button', {
 				cls: 'anki-embed-flip-btn anki-mismatch-btn',
-				text: `Open ${shortChosen} in Anki`,
-				attr: { title: `Switch Anki desktop to ${chosenDeck} and sync` },
+				text: `Switch Anki to ${shortChosen}`,
+				attr: { title: `Switch Anki desktop to ${chosenDeck} and mirror it` },
 			});
 			openMineBtn.onclick = async () => {
 				try {
@@ -987,24 +975,12 @@ export class DeckPlayer {
 				}
 			};
 
-			const startAnkiBtn = actions.createEl('button', {
+			const independentBtn = actions.createEl('button', {
 				cls: 'anki-embed-btn-secondary anki-mismatch-btn',
-				text: `Switch to ${shortAnki}`,
-				attr: { title: `Sync with the deck Anki desktop is reviewing (${ankiDeck})` },
+				text: `Review ${shortChosen} independently`,
+				attr: { title: `Review ${chosenDeck} in Obsidian without mirroring Anki desktop` },
 			});
-			startAnkiBtn.onclick = () => {
-				this.config.deck = ankiDeck;
-				this.onDeckChange?.(ankiDeck);
-				this.hasStarted = true;
-				void this.renderCurrentCard();
-			};
-
-			const remoteBtn = actions.createEl('button', {
-				cls: 'anki-embed-btn-secondary anki-mismatch-btn',
-				text: `Review ${shortChosen} offline`,
-				attr: { title: `Review ${chosenDeck} offline in Obsidian` },
-			});
-			remoteBtn.onclick = () => {
+			independentBtn.onclick = () => {
 				this.config.live = false;
 				this.config.deck = chosenDeck;
 				this.hasStarted = true;
@@ -1012,53 +988,17 @@ export class DeckPlayer {
 				void this.loadCards();
 			};
 
-			const pickerBtn = actions.createEl('button', {
-				cls: 'anki-embed-btn-secondary anki-mismatch-btn anki-mismatch-back-btn',
-				text: 'Back to deck selection',
+			const changeLink = startDiv.createEl('button', {
+				cls: 'anki-embed-btn-link',
+				attr: { style: 'margin-top: 8px;' },
+				text: 'Change deck',
 			});
-			pickerBtn.onclick = () => {
+			changeLink.onclick = () => {
 				this.resetToDeckPicker();
 			};
 		} else {
-			startDiv.createDiv({
-				cls: 'anki-embed-completed-icon',
-				text: '⚡',
-			});
-			startDiv.createEl('h3', { text: 'Connected to Anki live review' });
-			const activeDeckTitle = chosenDeck || ankiDeck;
-			startDiv.createEl('p', { text: `Active deck: ${activeDeckTitle}. Obsidian and Anki desktop will stay synchronized.` });
-
-			const actions = startDiv.createDiv({ cls: 'anki-start-actions' });
-
-			const startBtn = actions.createEl('button', {
-				cls: 'anki-embed-flip-btn anki-start-btn',
-				text: 'Start synced session',
-			});
-			startBtn.onclick = () => {
-				this.hasStarted = true;
-				void this.renderCurrentCard();
-			};
-
-			const changeBtn = actions.createEl('button', {
-				cls: 'anki-embed-btn-secondary anki-start-btn',
-				text: 'Switch to offline deck mode',
-			});
-			changeBtn.onclick = () => {
-				this.config.live = false;
-				void this.loadCards();
-			};
-
-			const pickerBtn = actions.createEl('button', {
-				cls: 'anki-embed-btn-secondary anki-start-btn anki-start-back-btn',
-				text: 'Back to deck selection',
-			});
-			pickerBtn.onclick = () => {
-				this.resetToDeckPicker();
-			};
-
-			const hint = startDiv.createDiv({ cls: 'anki-embed-shortcut-hint', attr: { style: 'margin-top: 16px;' } });
-			hint.createSpan({ text: 'Shortcut: Press Space to start' });
-			hint.createSpan({ cls: 'anki-embed-keyboard-badge', text: '⌨️ Active' });
+			this.hasStarted = true;
+			void this.renderCurrentCard();
 		}
 	}
 
@@ -1187,9 +1127,8 @@ export class DeckPlayer {
 		}
 
 		this.confirmLiveDeckSwitch(deck, ankiDeck, {
-			title: 'Anki is reviewing a different deck',
-			description: 'You picked a different deck from the one open in Anki desktop. Live sync can only mirror one deck.',
-			myDeckLabel: 'Selected deck:',
+			title: `Anki has "${ankiDeck.split('::').pop() ?? ankiDeck}" open`,
+			description: `Switch Anki to "${deck.split('::').pop() ?? deck}" to mirror it, or review it independently.`,
 			onLive: () => begin(true, ankiDeck),
 			onLiveMine: async () => {
 				if (await this.reviewDeckInAnki(deck)) begin(true);
@@ -1271,48 +1210,30 @@ export class DeckPlayer {
 		const shortAnki = ankiDeck.split('::').pop() ?? ankiDeck;
 
 		const header = modal.createDiv({ cls: 'anki-mode-warning-header' });
-		header.createSpan({ text: '⚠️' });
-		header.createSpan({ text: handlers.title ?? 'Anki is reviewing a different deck' });
+		header.createSpan({ text: handlers.title ?? `Anki has "${shortAnki}" open` });
 
 		modal.createEl('p', {
 			cls: 'anki-mode-select-desc',
-			text: handlers.description ?? 'Live sync mirrors the deck Anki desktop is reviewing. Turning it on now will switch decks.',
+			text: handlers.description ?? `Switch Anki to "${shortMine}" to mirror it, or review "${shortMine}" independently.`,
 		});
-
-		const box = modal.createDiv({ cls: 'anki-mode-warning-box' });
-		const row1 = box.createDiv({ cls: 'anki-mode-warning-row' });
-		row1.createSpan({ cls: 'anki-mode-warning-label', text: handlers.myDeckLabel ?? 'Reviewing here:' });
-		row1.createSpan({ cls: 'anki-mode-warning-value', text: myDeck });
-		const row2 = box.createDiv({ cls: 'anki-mode-warning-row' });
-		row2.createSpan({ cls: 'anki-mode-warning-label', text: 'Anki app deck:' });
-		row2.createSpan({ cls: 'anki-mode-warning-value', text: ankiDeck });
 
 		const actions = modal.createDiv({ cls: 'anki-mode-select-actions' });
 
-		const liveBtn = actions.createEl('button', {
-			cls: 'mod-cta',
-			text: `Live: ${shortAnki}`,
-			attr: { title: `Live sync with ${ankiDeck}, the deck open in Anki desktop` },
-		});
-		liveBtn.onclick = () => {
-			close();
-			handlers.onLive();
-		};
-
 		const liveMineBtn = actions.createEl('button', {
-			text: `Live: ${shortMine} (switch Anki)`,
-			attr: { title: `Switch Anki desktop to ${myDeck} and live sync with it` },
+			cls: 'mod-cta',
+			text: `Switch Anki to ${shortMine}`,
+			attr: { title: `Switch Anki desktop to ${myDeck} and mirror it` },
 		});
 		liveMineBtn.onclick = () => {
 			close();
 			void handlers.onLiveMine();
 		};
 
-		const offlineBtn = actions.createEl('button', {
-			text: `Offline: ${shortMine}`,
+		const independentBtn = actions.createEl('button', {
+			text: `Review ${shortMine} independently`,
 			attr: { title: `Review ${myDeck} in Obsidian without touching Anki desktop` },
 		});
-		offlineBtn.onclick = () => {
+		independentBtn.onclick = () => {
 			close();
 			handlers.onOffline();
 		};
@@ -2261,7 +2182,7 @@ export class DeckPlayer {
 				}
 			};
 
-			const shouldShowHeatmap = this.config.heatmap ?? this.settings.showHeatmap;
+			const shouldShowHeatmap = this.isFullView && (this.config.heatmap ?? this.settings.showHeatmap);
 			if (shouldShowHeatmap) {
 				const heatmapContainer = pickerDiv.createDiv({ cls: 'anki-embed-heatmap-section' });
 				void this.renderReviewHeatmap(heatmapContainer);
@@ -2533,17 +2454,17 @@ export class DeckPlayer {
 			const liveCard = options.createDiv({ cls: 'anki-mode-select-card' });
 			liveCard.createSpan({ cls: 'anki-mode-select-card-icon', text: '⚡' });
 			const liveContent = liveCard.createDiv({ cls: 'anki-mode-select-card-content' });
-			liveContent.createSpan({ cls: 'anki-mode-select-card-title', text: 'Live sync' });
+			liveContent.createSpan({ cls: 'anki-mode-select-card-title', text: 'Mirror Anki' });
 			const liveDesc = liveContent.createSpan({
 				cls: 'anki-mode-select-card-desc',
 				text: 'Mirror and control the Anki desktop app in real time',
 			});
 
-			// Option 2: Remote mode
+			// Option 2: Independent mode
 			const remoteCard = options.createDiv({ cls: 'anki-mode-select-card' });
 			remoteCard.createSpan({ cls: 'anki-mode-select-card-icon', text: '🌐' });
 			const remoteContent = remoteCard.createDiv({ cls: 'anki-mode-select-card-content' });
-			remoteContent.createSpan({ cls: 'anki-mode-select-card-title', text: 'Remote mode' });
+			remoteContent.createSpan({ cls: 'anki-mode-select-card-title', text: 'Independent' });
 			remoteContent.createSpan({
 				cls: 'anki-mode-select-card-desc',
 				text: 'Review cards independently in Obsidian via AnkiConnect',
@@ -2602,7 +2523,7 @@ export class DeckPlayer {
 
 			const remoteFallbackBtn = actions.createEl('button', {
 				cls: 'mod-cta',
-				text: 'Review in remote mode instead',
+				text: 'Review independently instead',
 			});
 			remoteFallbackBtn.onclick = () => {
 				closeOverlay();
@@ -2728,7 +2649,7 @@ export class DeckPlayer {
 		if (this.isLiveSync) {
 			const offlineBtn = actions.createEl('button', {
 				cls: 'anki-embed-btn-secondary',
-				text: 'Switch to offline mode',
+				text: 'Switch to independent mode',
 			});
 			offlineBtn.onclick = () => {
 				this.config.live = false;
@@ -2827,8 +2748,8 @@ export class DeckPlayer {
 			if (this.isLiveSync) {
 				const liveBadge = titleContainer.createSpan({
 					cls: 'anki-embed-badge anki-embed-badge-live is-clickable',
-					text: '⚡ Live sync',
-					attr: { title: 'Live sync with Anki desktop is on (click to switch to offline deck mode)' },
+					text: '⚡ Mirror',
+					attr: { title: 'Mirroring Anki desktop (click to switch to independent mode)' },
 				});
 				liveBadge.onclick = () => {
 					this.config.live = false;
@@ -2839,7 +2760,7 @@ export class DeckPlayer {
 				const counterBadge = titleContainer.createSpan({
 					cls: 'anki-embed-badge is-clickable',
 					text: `${this.currentIndex + 1} / ${this.cards.length}`,
-					attr: { title: 'Offline mode (click to switch to live sync with Anki desktop)' },
+					attr: { title: 'Independent mode (click to mirror Anki desktop)' },
 				});
 				counterBadge.onclick = () => {
 					void this.switchToLiveMode();
@@ -2942,7 +2863,7 @@ export class DeckPlayer {
 			const syncBtn = actions.createEl('button', {
 				cls: 'anki-embed-btn-icon',
 				text: '☁️ sync',
-				attr: { title: 'Sync with ankiweb' },
+				attr: { title: 'Sync with AnkiWeb' },
 			});
 			syncBtn.onclick = async () => {
 				const originalText = syncBtn.textContent;
@@ -2977,7 +2898,7 @@ export class DeckPlayer {
 			const syncBtn = actions.createEl('button', {
 				cls: 'anki-embed-btn-icon',
 				text: '☁️',
-				attr: { title: 'Sync with ankiweb' },
+				attr: { title: 'Sync with AnkiWeb' },
 			});
 			syncBtn.onclick = async () => {
 				const originalText = syncBtn.textContent;
@@ -3008,8 +2929,8 @@ export class DeckPlayer {
 			return;
 		}
 
-		// When actively reviewing: keep only high-frequency compact icon buttons
-		if (this.cards.length > 0 || this.reviewHistory.length > 0) {
+		// When actively reviewing: keep only high-frequency compact icon buttons (and an even cleaner bar in embedded notes)
+		if (this.isFullView && (this.cards.length > 0 || this.reviewHistory.length > 0)) {
 			const undoBtn = actions.createEl('button', {
 				cls: 'anki-embed-btn-icon anki-embed-undo-btn',
 				text: '↩️',
@@ -3046,44 +2967,58 @@ export class DeckPlayer {
 			}
 		}
 
-		const syncBtn = actions.createEl('button', {
-			cls: 'anki-embed-btn-icon anki-embed-btn-sync',
-			text: '☁️',
-			attr: { title: 'Sync with Anki' },
-		});
-		syncBtn.onclick = async () => {
-			const originalText = syncBtn.textContent;
-			syncBtn.textContent = '⏳';
-			syncBtn.disabled = true;
-			try {
-				await this.client.sync();
-				new Notice('Anki sync complete');
-				const activeDeck = this.config.deck || this.cards[0]?.deckName;
-				if (activeDeck) {
-					void this.updateCounts(activeDeck);
+		if (this.isFullView) {
+			const syncBtn = actions.createEl('button', {
+				cls: 'anki-embed-btn-icon anki-embed-btn-sync',
+				text: '☁️',
+				attr: { title: 'Sync with AnkiWeb' },
+			});
+			syncBtn.onclick = async () => {
+				const originalText = syncBtn.textContent;
+				syncBtn.textContent = '⏳';
+				syncBtn.disabled = true;
+				try {
+					await this.client.sync();
+					new Notice('Anki sync complete');
+					const activeDeck = this.config.deck || this.cards[0]?.deckName;
+					if (activeDeck) {
+						void this.updateCounts(activeDeck);
+					}
+				} catch (err: unknown) {
+					const msg = err instanceof Error ? err.message : String(err);
+					new Notice(`Anki sync failed: ${msg}`);
+				} finally {
+					syncBtn.textContent = originalText;
+					syncBtn.disabled = false;
 				}
-			} catch (err: unknown) {
-				const msg = err instanceof Error ? err.message : String(err);
-				new Notice(`Anki sync failed: ${msg}`);
-			} finally {
-				syncBtn.textContent = originalText;
-				syncBtn.disabled = false;
-			}
-		};
+			};
 
-		const decksBtn = actions.createEl('button', {
-			cls: 'anki-embed-btn-icon anki-embed-btn-decks',
-			text: '📚',
-			attr: { title: 'Back to deck selection' },
-		});
-		decksBtn.onclick = () => {
-			this.resetToDeckPicker();
-		};
+			const decksBtn = actions.createEl('button', {
+				cls: 'anki-embed-btn-icon anki-embed-btn-decks',
+				text: '📚',
+				attr: { title: 'Back to deck selection' },
+			});
+			decksBtn.onclick = () => {
+				this.resetToDeckPicker();
+			};
+		}
 
 		this.renderViewModeButton(actions);
 
 		if (this.cards.length > 0 && this.cards[this.currentIndex]) {
 			const currentCard = this.cards[this.currentIndex];
+			if (currentCard) {
+				const browseBtn = actions.createEl('button', {
+					cls: 'anki-embed-btn-icon anki-embed-btn-browse',
+					attr: { title: 'Open card in Anki browser' },
+				});
+				setIcon(browseBtn, 'search');
+				browseBtn.onclick = () => {
+					void this.client.guiBrowse(`cid:${currentCard.cardId}`).catch(() => {
+						new Notice('Open Anki to show this card');
+					});
+				};
+			}
 			const moreBtn = actions.createEl('button', {
 				cls: 'anki-embed-btn-icon',
 				text: '⋯',
@@ -3477,9 +3412,11 @@ export class DeckPlayer {
 			});
 			flipBtn.onclick = () => { void this.revealAnswer(); };
 
-			const hint = controlsContainer.createDiv({ cls: 'anki-embed-shortcut-hint' });
-			hint.createSpan({ text: 'Shortcut: Press Space to reveal answer' });
-			hint.createSpan({ cls: 'anki-embed-keyboard-badge', text: '⌨️ Active' });
+			if (this.isFullView) {
+				const hint = controlsContainer.createDiv({ cls: 'anki-embed-shortcut-hint' });
+				hint.createSpan({ text: 'Shortcut: Press Space to reveal answer' });
+				hint.createSpan({ cls: 'anki-embed-keyboard-badge', text: '⌨️ Active' });
+			}
 		} else {
 			const ratings = controlsContainer.createDiv({ cls: 'anki-embed-ratings' });
 
@@ -3508,9 +3445,11 @@ export class DeckPlayer {
 				};
 			}
 
-			const hint = controlsContainer.createDiv({ cls: 'anki-embed-shortcut-hint' });
-			hint.createSpan({ text: 'Shortcuts: Press 1 for Again, 2 for Hard, 3 for Good, 4 for Easy' });
-			hint.createSpan({ cls: 'anki-embed-keyboard-badge', text: '⌨️ Active' });
+			if (this.isFullView) {
+				const hint = controlsContainer.createDiv({ cls: 'anki-embed-shortcut-hint' });
+				hint.createSpan({ text: 'Shortcuts: Press 1 for Again, 2 for Hard, 3 for Good, 4 for Easy' });
+				hint.createSpan({ cls: 'anki-embed-keyboard-badge', text: '⌨️ Active' });
+			}
 		}
 	}
 
@@ -3617,6 +3556,7 @@ export class DeckPlayer {
 				this.renderFooterControls(controlsContainer, card);
 			}
 			this.updateCountsDisplay(card);
+			this.scheduleScrollHintUpdate();
 
 			this.preparseNextCard();
 			return;
@@ -3634,6 +3574,16 @@ export class DeckPlayer {
 
 		const cardEl = this.container.createDiv({ cls: 'anki-embed-card' });
 		this.cardEl = cardEl;
+		const scrollHint = this.container.createEl('button', {
+			cls: 'anki-embed-scroll-hint',
+			text: '↓',
+			attr: { title: 'More content below — click to scroll' },
+		});
+		scrollHint.onclick = (e) => {
+			e.stopPropagation();
+			cardEl.scrollBy({ top: 140, behavior: 'smooth' });
+		};
+		cardEl.addEventListener('scroll', () => this.updateScrollHint());
 		if (this.settings.minCardHeight) {
 			cardEl.style.minHeight = this.settings.minCardHeight;
 		}
@@ -3874,25 +3824,30 @@ ${normalizedCss}
 
 			const controlsContainer = footer.createDiv({ cls: 'anki-embed-footer-controls' });
 			this.renderFooterControls(controlsContainer, card);
-
-			if (!this.isFullView) {
-				const resetRow = footer.createDiv({ cls: 'anki-embed-reset-row' });
-				const resetBtn = resetRow.createEl('button', {
-					cls: 'anki-embed-btn-link',
-					text: '↩ Back to deck selection',
-					attr: { title: 'Reset view and back to deck selection' },
-				});
-				resetBtn.onclick = () => {
-					this.resetToDeckPicker();
-				};
-			}
 		}
 
 		if (this.isAnkiFullscreen && this.activeSideNoteFile) {
 			void this.openFullscreenSideNote(this.activeSideNoteFile);
 		}
 
+		this.scheduleScrollHintUpdate();
 		this.preparseNextCard();
+	}
+
+	private updateScrollHint(): void {
+		const cardEl = this.cardEl;
+		const hint = this.container.querySelector<HTMLElement>('.anki-embed-scroll-hint');
+		if (!cardEl || !hint) return;
+		const canScroll =
+			!this.isFullView &&
+			cardEl.scrollHeight > cardEl.clientHeight + 4 &&
+			cardEl.scrollTop + cardEl.clientHeight < cardEl.scrollHeight - 6;
+		hint.classList.toggle('is-visible', canScroll);
+	}
+
+	private scheduleScrollHintUpdate(): void {
+		requestAnimationFrame(() => this.updateScrollHint());
+		window.setTimeout(() => this.updateScrollHint(), 120);
 	}
 
 	private async revealAnswer() {
@@ -3939,8 +3894,19 @@ ${normalizedCss}
 				await this.client.answerCard(answeredCard.cardId, ease, timeParam);
 			} catch (err: unknown) {
 				const msg = err instanceof Error ? err.message : String(err);
-				new Notice(`Couldn't save your answer to Anki, so this card wasn't graded. Make sure Anki is open, then try again. (${msg})`, 8000);
-				return;
+				if (/not at top of queue|Invalid input/i.test(msg)) {
+					try {
+						const days = ease === 1 ? 0 : Math.max(1, answeredCard.interval || 1);
+						await this.client.setDueDate([answeredCard.cardId], days);
+					} catch (fallbackErr: unknown) {
+						const fMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+						new Notice(`Couldn't save your answer to Anki, so this card wasn't graded. Make sure Anki is open, then try again. (${fMsg})`, 8000);
+						return;
+					}
+				} else {
+					new Notice(`Couldn't save your answer to Anki, so this card wasn't graded. Make sure Anki is open, then try again. (${msg})`, 8000);
+					return;
+				}
 			} finally {
 				this.isSavingAnswer = false;
 			}
@@ -4106,8 +4072,8 @@ ${normalizedCss}
 			if (this.isLiveSync) {
 				const liveBadge = navPill.createEl('button', {
 					cls: 'anki-fs-nav-btn anki-fs-live-badge is-live',
-					text: '⚡ Live sync',
-					attr: { title: 'Live sync with Anki desktop is on (click to switch to remote deck mode)' },
+					text: '⚡ Mirror',
+					attr: { title: 'Mirroring Anki desktop (click to switch to independent mode)' },
 				});
 				liveBadge.onclick = () => {
 					this.config.live = false;
@@ -4118,7 +4084,7 @@ ${normalizedCss}
 				const remoteBadge = navPill.createEl('button', {
 					cls: 'anki-fs-nav-btn anki-fs-live-badge is-remote',
 					text: `${this.currentIndex + 1} / ${this.cards.length}`,
-					attr: { title: 'Remote deck mode (click to switch to live sync with Anki desktop)' },
+					attr: { title: 'Independent mode (click to mirror Anki desktop)' },
 				});
 				remoteBadge.onclick = () => {
 					void this.switchToLiveMode();
@@ -4184,7 +4150,7 @@ ${normalizedCss}
 		const syncBtn = navPill.createEl('button', {
 			cls: 'anki-fs-nav-btn anki-fs-sync',
 			text: 'Sync',
-			attr: { title: 'Sync with Anki' },
+			attr: { title: 'Sync with AnkiWeb' },
 		});
 		syncBtn.onclick = async () => {
 			syncBtn.setText('⏳');
@@ -4412,7 +4378,7 @@ ${normalizedCss}
 		menu.addSeparator();
 
 		menu.addItem((item) => {
-			item.setTitle(this.isLiveSync ? 'Switch to offline mode' : 'Switch to live sync mode')
+			item.setTitle(this.isLiveSync ? 'Switch to independent mode' : 'Switch to mirror mode')
 				.setIcon(this.isLiveSync ? 'zap-off' : 'zap')
 				.onClick(() => {
 					if (this.isLiveSync) {
@@ -4679,7 +4645,7 @@ ${normalizedCss}
 		const menu = new Menu();
 
 		menu.addItem((item) => {
-			item.setTitle(this.isLiveSync ? 'Switch to offline mode' : 'Switch to live sync mode')
+			item.setTitle(this.isLiveSync ? 'Switch to independent mode' : 'Switch to mirror mode')
 				.setIcon(this.isLiveSync ? 'zap-off' : 'zap')
 				.onClick(() => {
 					if (this.isLiveSync) {
@@ -4709,7 +4675,7 @@ ${normalizedCss}
 		});
 
 		menu.addItem((item) => {
-			item.setTitle('Sync with ankiweb')
+			item.setTitle('Sync with AnkiWeb')
 				.setIcon('cloud')
 				.onClick(async () => {
 					try {
@@ -4863,9 +4829,68 @@ ${normalizedCss}
 
 		menu.addItem((item) => {
 			item.setTitle('Open card in Anki desktop browser')
-				.setIcon('external-link')
+				.setIcon('search')
 				.onClick(() => {
 					void this.client.guiBrowse(`cid:${card.cardId}`);
+				});
+		});
+
+		menu.addItem((item) => {
+			item.setTitle('Sync with AnkiWeb')
+				.setIcon('refresh-cw')
+				.onClick(() => {
+					void (async () => {
+						try {
+							await this.client.sync();
+							new Notice('Anki sync complete');
+						} catch (err: unknown) {
+							const msg = err instanceof Error ? err.message : String(err);
+							new Notice(`Anki sync failed: ${msg}`);
+						}
+					})();
+				});
+		});
+
+		const aePlugin = (this.app as unknown as {
+			plugins?: {
+				plugins?: Record<
+					string,
+					{
+						listCachedDecks?: () => Promise<string[]>;
+						syncCachedDeck?: (deck: string) => Promise<{ pushed: number; conflict: number; missing: number }>;
+					}
+				>;
+			};
+		})?.plugins?.plugins?.['anki-embed'];
+		const activeDeck = this.config.deck || card.deckName;
+		if (activeDeck && aePlugin?.syncCachedDeck) {
+			menu.addItem((item) => {
+				item.setTitle('Sync cached deck with Anki')
+					.setIcon('arrow-up-down')
+					.onClick(() => {
+						void (async () => {
+							try {
+								const cached = (await aePlugin.listCachedDecks?.()) ?? [];
+								if (!cached.includes(activeDeck)) {
+									new Notice(`"${activeDeck}" is not a cached deck`);
+									return;
+								}
+								const res = await aePlugin.syncCachedDeck!(activeDeck);
+								new Notice(`Synced "${activeDeck}": ${res.pushed} pushed${res.conflict ? `, ${res.conflict} conflict(s)` : ''}`);
+							} catch (err: unknown) {
+								const msg = err instanceof Error ? err.message : String(err);
+								new Notice(`Cached sync failed: ${msg}`);
+							}
+						})();
+					});
+			});
+		}
+
+		menu.addItem((item) => {
+			item.setTitle('Change deck')
+				.setIcon('library')
+				.onClick(() => {
+					this.resetToDeckPicker();
 				});
 		});
 
@@ -4967,11 +4992,28 @@ ${tagsSection}`;
 				await this.linkNoteToCard(file, card.cardId);
 			}
 
-			const leaf = this.app.workspace.getLeaf('tab');
-			await leaf.openFile(file);
+			if (this.settings.openCreatedNoteSideBySide) {
+				await this.openNoteBesideReview(file);
+			} else {
+				const leaf = this.app.workspace.getLeaf('tab');
+				await leaf.openFile(file);
+			}
 		} catch (err: unknown) {
 			const msg = err instanceof Error ? err.message : String(err);
 			new Notice(`Failed to create note: ${msg}`);
+		}
+	}
+
+	/** Open a note next to the review: in the side panel in Anki fullscreen, otherwise in a split. */
+	private async openNoteBesideReview(file: TFile): Promise<void> {
+		if (this.isAnkiFullscreen) {
+			await this.openFullscreenSideNote(file);
+			return;
+		}
+		const leaf = this.app?.workspace.getLeaf('split', 'vertical');
+		if (leaf) {
+			await leaf.openFile(file);
+			this.app?.workspace.setActiveLeaf(leaf, { focus: true });
 		}
 	}
 
@@ -5069,116 +5111,19 @@ ${tagsSection}`;
 		if (cached && !skipFullVaultScan) {
 			return cached;
 		}
+		if (!this.app) return { explicit: [], backlinks: [], tagLinks: [] };
 
-		const explicit: TFile[] = [];
-		const backlinks: TFile[] = [];
-		const tagLinks: CardTagLink<TFile>[] = [];
-		if (!this.app) return { explicit, backlinks, tagLinks };
-
-		const cardIdStr = String(cardId);
-		const seenPaths = new Set<string>();
-
-		// 1. Explicit links stored in settings.cardLinks (instant O(1))
-		const explicitPaths = this.settings.cardLinks?.[cardIdStr] ?? [];
-		const validExplicitPaths: string[] = [];
-		for (const path of explicitPaths) {
-			const file = this.app.vault.getAbstractFileByPath(path);
-			if (file instanceof TFile) {
-				const cache = this.app.metadataCache.getFileCache(file);
-				// If note has frontmatter properties but card was removed, prune from settings
-				if (cache?.frontmatter && !checkFrontmatterForCardId(cache.frontmatter, cardIdStr)) {
-					continue;
-				}
-				explicit.push(file);
-				seenPaths.add(file.path);
-				validExplicitPaths.push(path);
-			}
-		}
-		if (validExplicitPaths.length !== explicitPaths.length && this.settings.cardLinks) {
-			if (validExplicitPaths.length > 0) {
-				this.settings.cardLinks[cardIdStr] = validExplicitPaths;
-			} else {
-				delete this.settings.cardLinks[cardIdStr];
-			}
-			if (this.saveSettings) {
-				void this.saveSettings(this.settings);
-			}
-		}
-
-		// 2. Fast check of metadataCache frontmatter & tags
-		const files = this.app.vault.getMarkdownFiles();
-		const shouldScanBacklinks = (this.config.backlinks ?? this.settings.enableBacklinks) && (this.config.links ?? this.settings.enableCardLinks);
-		const shouldScanTagLinks = (this.config.tagLinks ?? this.settings.enableTagLinks) && (this.config.links ?? this.settings.enableCardLinks);
-		const targetUri1 = `cardId=${cardIdStr}`;
-		const targetUri2 = `card=${cardIdStr}`;
-		const targetCid = `cid:${cardIdStr}`;
-
+		const scanBacklinks = Boolean((this.config.backlinks ?? this.settings.enableBacklinks) && (this.config.links ?? this.settings.enableCardLinks));
+		const scanTagLinks = Boolean((this.config.tagLinks ?? this.settings.enableTagLinks) && (this.config.links ?? this.settings.enableCardLinks));
 		const card = this.cards.find((c) => c.cardId === cardId);
-		const cardTags = shouldScanTagLinks ? this.getCardTagsSync(cardId, card) : [];
-
-		for (const file of files) {
-			if (seenPaths.has(file.path)) continue;
-			const cache = this.app.metadataCache.getFileCache(file);
-			if (!cache) continue;
-
-			if (cache.frontmatter) {
-				const fm = cache.frontmatter as Record<string, unknown>;
-				if (checkFrontmatterForCardId(fm, cardIdStr)) {
-					explicit.push(file);
-					seenPaths.add(file.path);
-					continue;
-				}
-			}
-
-			// Tag-based note linking
-			if (shouldScanTagLinks && cardTags.length > 0) {
-				const noteTags = extractAnkiTagsFromNote(cache);
-				const matchedTag = findMatchingAnkiTag(cardTags, noteTags);
-				if (matchedTag) {
-					tagLinks.push({ file, matchedTag });
-					seenPaths.add(file.path);
-					continue;
-				}
-			}
-
-			if (!shouldScanBacklinks) continue;
-
-			// Backlinks check from metadataCache
-			let isBacklink = false;
-			if (cache.links) {
-				for (const l of cache.links) {
-					if (l.link.includes(targetUri1) || l.link.includes(targetUri2) || l.link.includes(targetCid)) {
-						isBacklink = true;
-						break;
-					}
-				}
-			}
-
-			if (!isBacklink && cache.embeds) {
-				for (const e of cache.embeds) {
-					if (e.link.includes(targetUri1) || e.link.includes(targetUri2) || e.link.includes(targetCid)) {
-						isBacklink = true;
-						break;
-					}
-				}
-			}
-
-			if (!isBacklink && cache.frontmatterLinks) {
-				for (const f of cache.frontmatterLinks) {
-					if (f.link.includes(targetUri1) || f.link.includes(targetUri2) || f.link.includes(targetCid)) {
-						isBacklink = true;
-						break;
-					}
-				}
-			}
-
-			if (isBacklink) {
-				backlinks.push(file);
-				seenPaths.add(file.path);
-			}
-		}
-
-		const result: CardLinkedNotes<TFile> = { explicit, backlinks, tagLinks };
+		const cardTags = scanTagLinks ? this.getCardTagsSync(cardId, card) : [];
+		const result = findLinkedNotesForCard(this.app, this.settings, {
+			cardId,
+			cardTags,
+			scanBacklinks,
+			scanTagLinks,
+			saveSettings: this.saveSettings,
+		});
 		this.linkedNotesCache.set(cardId, result);
 		return result;
 	}
@@ -5615,15 +5560,7 @@ ${tagsSection}`;
 
 		const openNoteSideBySide = async (file: TFile) => {
 			this.closeActiveLinksDropdown();
-			if (this.isAnkiFullscreen) {
-				await this.openFullscreenSideNote(file);
-			} else {
-				const leaf = this.app?.workspace.getLeaf('split', 'vertical');
-				if (leaf) {
-					await leaf.openFile(file);
-					this.app?.workspace.setActiveLeaf(leaf, { focus: true });
-				}
-			}
+			await this.openNoteBesideReview(file);
 		};
 
 		const renderDropdownContent = () => {

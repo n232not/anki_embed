@@ -1,4 +1,4 @@
-import { App, Editor, Notice, Plugin, PluginSettingTab, TFile, WorkspaceLeaf } from 'obsidian';
+import { App, Editor, MarkdownRenderChild, Notice, Plugin, PluginSettingTab, SuggestModal, TFile, WorkspaceLeaf } from 'obsidian';
 import type { SettingDefinitionItem } from 'obsidian';
 import { AnkiClient } from './src/anki-client';
 import { AnkiView } from './src/anki-view';
@@ -10,7 +10,22 @@ import { AnkiImportModal } from './src/import-modal';
 import { AnkiRemoteConfigModal } from './src/remote-modal';
 import { parseDeckConfig, parsePastedAnkiText } from './src/parser';
 import { buildAnkiTagQuery } from './src/card-html';
+import { getAutoSync } from './src/auto-sync';
 import {
+	cacheDeck,
+	clearCachedDecks,
+	createCacheStore,
+	getCachedDeckSource,
+	isVaultDeck,
+	listCachedDecks,
+	syncCachedDeck,
+	type MarkdownDeckConfig,
+	type OfflineQuizStore,
+	type QuizSource,
+	type QuizSyncResult,
+} from './src/cached';
+import {
+	findLinkedNotesForCard,
 	getLinkedCardIdsForNote,
 	linkTagToNote,
 	syncNoteLinksWithSettings,
@@ -34,6 +49,7 @@ export default class AnkiEmbedPlugin extends Plugin {
 		await this.loadSettings();
 
 		this.client = new AnkiClient(this.settings.ankiConnectUrl, this.settings.apiKey);
+		this.restartAutoSyncTimer();
 
 		this.registerView(
 			VIEW_TYPE_ANKI_EMBED,
@@ -67,6 +83,84 @@ export default class AnkiEmbedPlugin extends Plugin {
 		});
 
 		// On paste: wrap anki:// links in an ```anki code block
+		this.addCommand({
+			id: 'cache-deck-offline',
+			name: 'Cache Anki deck for offline use',
+			callback: () => {
+				new DeckSelectModal(this.app, this.client, (deck) => {
+					void (async () => {
+						new Notice(`Caching "${deck}"…`);
+						try {
+							const res = await cacheDeck(this.app, this.client, this.cacheStore(), this.markdownCacheConfig(), deck);
+							new Notice(
+								res.isMarkdown
+									? `"${deck}" is already a markdown cached deck (${res.count} cards)`
+									: `Cached ${res.count} cards from "${deck}"`
+							);
+						} catch (e) {
+							new Notice(`Could not cache deck: ${(e as Error).message}`);
+						}
+					})();
+				}).open();
+			},
+		});
+
+		this.addCommand({
+			id: 'sync-cached-deck',
+			name: 'Sync cached deck with Anki',
+			callback: () => {
+				void (async () => {
+					const { all } = await listCachedDecks(this.app, this.cacheStore(), this.markdownCacheConfig());
+					if (!all.length) {
+						new Notice('No cached decks yet — run "Cache deck for offline review" or add markdown cards');
+						return;
+					}
+					const syncOne = async (deck: string) => {
+						try {
+							const res = await this.syncCachedDeck(deck);
+							new Notice(`Synced "${deck}": ${res.pushed} pushed${res.conflict ? `, ${res.conflict} conflict(s)` : ''}`);
+						} catch (e) {
+							new Notice(`Sync failed: ${(e as Error).message}`);
+						}
+					};
+					if (all.length === 1 && all[0]) {
+						await syncOne(all[0]);
+						return;
+					}
+					class CachedDeckPickModal extends SuggestModal<string> {
+						constructor(app: App, private readonly items: string[], private readonly onPick: (d: string) => void) {
+							super(app);
+							this.setPlaceholder('Choose a cached deck to sync…');
+						}
+						getSuggestions(q: string): string[] {
+							const l = q.toLowerCase();
+							return this.items.filter((d) => d.toLowerCase().includes(l));
+						}
+						renderSuggestion(d: string, el: HTMLElement): void {
+							el.createDiv({ text: d });
+						}
+						onChooseSuggestion(d: string): void {
+							this.onPick(d);
+						}
+					}
+					new CachedDeckPickModal(this.app, all, (deck) => {
+						void syncOne(deck);
+					}).open();
+				})();
+			},
+		});
+
+		this.addCommand({
+			id: 'clear-cached-decks',
+			name: 'Clear cached Anki decks',
+			callback: () => {
+				void (async () => {
+					await clearCachedDecks(this.cacheStore());
+					new Notice('Cached decks cleared');
+				})();
+			},
+		});
+
 		this.registerEvent(
 			this.app.workspace.on('editor-paste', (evt: ClipboardEvent, editor: Editor) => {
 				if (evt.defaultPrevented) return;
@@ -221,7 +315,7 @@ export default class AnkiEmbedPlugin extends Plugin {
 
 		this.addCommand({
 			id: 'sync-anki-collection',
-			name: 'Sync Anki collection',
+			name: 'Sync Anki with AnkiWeb',
 			callback: async () => {
 				try {
 					await this.client.sync();
@@ -526,6 +620,96 @@ export default class AnkiEmbedPlugin extends Plugin {
 		return leaf.view as AnkiView;
 	}
 
+	private autoSyncTimer: number | null = null;
+	private autoSyncFailureShown = false;
+
+	/** (Re)start the interval sync from the current setting. */
+	restartAutoSyncTimer(): void {
+		if (this.autoSyncTimer !== null) {
+			window.clearInterval(this.autoSyncTimer);
+			this.autoSyncTimer = null;
+		}
+		const minutes = this.settings.autoSyncIntervalMinutes;
+		if (!minutes || minutes <= 0) return;
+		this.autoSyncTimer = window.setInterval(() => {
+			void (async () => {
+				const sync = getAutoSync(this.client);
+				const result = await sync.sync({ skipIfReviewing: true });
+				if (result === 'failed' && !this.autoSyncFailureShown) {
+					// Once per run of failures, so an offline Anki doesn't spam notices.
+					this.autoSyncFailureShown = true;
+					new Notice(`Anki auto-sync failed: ${sync.lastError ?? 'unknown error'}`);
+				} else if (result === 'synced') {
+					this.autoSyncFailureShown = false;
+				}
+			})();
+		}, minutes * 60_000);
+		this.registerInterval(this.autoSyncTimer);
+	}
+
+	markdownCacheConfig(): MarkdownDeckConfig {
+		return {
+			root: this.settings.markdownQuizRoot || '',
+			deckPrefix: this.settings.markdownQuizDeckPrefix || '',
+			tag: 'quiz',
+		};
+	}
+
+	cacheStore(): OfflineQuizStore {
+		if (!this.settings.deviceId) {
+			this.settings.deviceId = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+			void this.saveData(this.settings);
+		}
+		return createCacheStore(this.app.vault.adapter, this.settings.deviceId);
+	}
+
+	async listCachedDecks(): Promise<string[]> {
+		return (await listCachedDecks(this.app, this.cacheStore(), this.markdownCacheConfig())).all;
+	}
+
+	async listVaultCachedDecks(): Promise<string[]> {
+		return (await listCachedDecks(this.app, this.cacheStore(), this.markdownCacheConfig())).vault;
+	}
+
+	async isVaultCachedDeck(deck: string): Promise<boolean> {
+		const vault = await this.listVaultCachedDecks();
+		const prefix = (this.settings.markdownQuizDeckPrefix || '').trim();
+		return isVaultDeck(deck, vault) || (!!prefix && (deck === prefix || deck.startsWith(prefix + '::')));
+	}
+
+	async getCachedDeckSource(deck: string, online = false): Promise<QuizSource> {
+		return await getCachedDeckSource(
+			this.app,
+			this.client,
+			this.cacheStore(),
+			this.markdownCacheConfig(),
+			deck,
+			this.settings.deviceId || 'anki',
+			online
+		);
+	}
+
+	async syncCachedDeck(deck: string): Promise<QuizSyncResult> {
+		return await syncCachedDeck(
+			this.app,
+			this.client,
+			this.cacheStore(),
+			this.markdownCacheConfig(),
+			deck,
+			this.settings.deviceId || 'anki'
+		);
+	}
+
+	/** Public helper for external plugins/scripts to resolve linked notes for a card. */
+	getLinkedNotesForCard(opts: { cardId?: number; cardTags: string[]; sourcePath?: string }): TFile[] {
+		const linked = findLinkedNotesForCard(this.app, this.settings, {
+			...opts,
+			scanBacklinks: Boolean(this.settings.enableBacklinks && this.settings.enableCardLinks),
+			scanTagLinks: Boolean(this.settings.enableTagLinks && this.settings.enableCardLinks),
+		});
+		return [...linked.explicit, ...linked.tagLinks.map((t) => t.file), ...linked.backlinks];
+	}
+
 	async loadSettings() {
 		const storedSettings = (await this.loadData()) as Partial<AnkiEmbedSettings> | null;
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, storedSettings ?? {});
@@ -623,6 +807,18 @@ export default class AnkiEmbedPlugin extends Plugin {
 			this.settings.cardFontScale = DEFAULT_SETTINGS.cardFontScale;
 			repaired = true;
 		}
+		if (typeof this.settings.autoSyncIntervalMinutes !== 'number' || !(this.settings.autoSyncIntervalMinutes >= 0)) {
+			this.settings.autoSyncIntervalMinutes = DEFAULT_SETTINGS.autoSyncIntervalMinutes;
+			repaired = true;
+		}
+		if (typeof this.settings.syncOnDeckOpen !== 'boolean') {
+			this.settings.syncOnDeckOpen = DEFAULT_SETTINGS.syncOnDeckOpen;
+			repaired = true;
+		}
+		if (typeof this.settings.openCreatedNoteSideBySide !== 'boolean') {
+			this.settings.openCreatedNoteSideBySide = DEFAULT_SETTINGS.openCreatedNoteSideBySide;
+			repaired = true;
+		}
 		if (typeof this.settings.enableGamepad !== 'boolean') {
 			this.settings.enableGamepad = DEFAULT_SETTINGS.enableGamepad;
 			repaired = true;
@@ -709,6 +905,29 @@ class AnkiEmbedSettingTab extends PluginSettingTab {
 							type: 'text',
 							key: 'apiKey',
 							placeholder: 'Leave blank if none',
+						},
+					},
+					{
+						name: 'Auto-sync interval (minutes)',
+						desc: 'Sync your Anki collection with AnkiWeb every this many minutes. Skipped while Anki desktop is in the middle of a review. Set to 0 to turn off.',
+						control: {
+							type: 'number',
+							key: 'autoSyncIntervalMinutes',
+							defaultValue: DEFAULT_SETTINGS.autoSyncIntervalMinutes,
+							placeholder: '0',
+							min: 0,
+							step: 1,
+							validate: (value: number) =>
+								Number.isInteger(value) && value >= 0 ? undefined : 'Enter 0 or a positive whole number.',
+						},
+					},
+					{
+						name: 'Sync when opening a deck',
+						desc: 'Sync your Anki collection with AnkiWeb before a deck session starts, so you review the latest cards.',
+						control: {
+							type: 'toggle',
+							key: 'syncOnDeckOpen',
+							defaultValue: DEFAULT_SETTINGS.syncOnDeckOpen,
 						},
 					},
 					{
@@ -937,12 +1156,39 @@ class AnkiEmbedSettingTab extends PluginSettingTab {
 						},
 					},
 					{
+						name: 'Cached deck folder',
+						desc: 'Optional folder of markdown notes used as cached decks (also scans Quiz/Decks/ and #quiz notes).',
+						control: {
+							type: 'text',
+							key: 'markdownQuizRoot',
+							placeholder: 'e.g. Courses',
+						},
+					},
+					{
+						name: 'Cached deck prefix',
+						desc: 'Optional Anki deck prefix for markdown cached decks: folder course -> prefix::Course::Note.',
+						control: {
+							type: 'text',
+							key: 'markdownQuizDeckPrefix',
+							placeholder: 'e.g. Study',
+						},
+					},
+					{
 						name: 'Automatically link exported card notes',
 						desc: 'Automatically link notes created or exported from Anki cards so they appear in backlinks and the links menu (enabled by default).',
 						control: {
 							type: 'toggle',
 							key: 'autoLinkExportedCard',
 							defaultValue: DEFAULT_SETTINGS.autoLinkExportedCard,
+						},
+					},
+					{
+						name: 'Open created notes side by side',
+						desc: 'Open a note created from a card next to your review (in the side panel in Anki fullscreen) instead of in a new tab.',
+						control: {
+							type: 'toggle',
+							key: 'openCreatedNoteSideBySide',
+							defaultValue: DEFAULT_SETTINGS.openCreatedNoteSideBySide,
 						},
 					},
 					{
@@ -1006,7 +1252,7 @@ class AnkiEmbedSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						name: 'Live sync with Anki desktop reviewer',
+						name: 'Live mirror with Anki desktop reviewer',
 						desc: 'Mirror the active review screen from the Anki desktop app. Answering in Obsidian advances Anki, and answering in Anki advances Obsidian.',
 						control: {
 							type: 'toggle',
@@ -1046,6 +1292,9 @@ class AnkiEmbedSettingTab extends PluginSettingTab {
 		await super.setControlValue(key, value);
 		if (key === 'ankiConnectUrl' || key === 'apiKey') {
 			this.plugin.client.setConfig(this.plugin.settings.ankiConnectUrl, this.plugin.settings.apiKey);
+		}
+		if (key === 'autoSyncIntervalMinutes') {
+			this.plugin.restartAutoSyncTimer();
 		}
 	}
 }

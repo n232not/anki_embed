@@ -224,6 +224,11 @@ export class AnkiClient {
 		return await this.request<boolean>('setSpecificValueOfCard', { card, keys, newValues, warning_check });
 	}
 
+	/** Set a card's due date relative to today (AnkiConnect's native scheduling command). */
+	public async setDueDate(cards: number[], days: number | string): Promise<boolean> {
+		return await this.request<boolean>('setDueDate', { cards, days: String(days) });
+	}
+
 	public async areSuspended(cards: number[]): Promise<boolean[]> {
 		return await this.request<boolean[]>('areSuspended', { cards });
 	}
@@ -327,6 +332,11 @@ export class AnkiClient {
 
 	public async guiAddCards(): Promise<boolean> {
 		return await this.request<boolean>('guiAddCards');
+	}
+
+	/** True while Anki desktop's reviewer is showing a card. */
+	public async guiReviewActive(): Promise<boolean> {
+		return await this.request<boolean>('guiReviewActive');
 	}
 
 	public async guiDeckOverview(name: string): Promise<boolean> {

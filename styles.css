@@ -3131,8 +3131,170 @@ body:has(.anki-embed-container.is-anki-fullscreen) .suggestion-container {
 	margin-top: 6px;
 }
 
+/* ── Obsidian-native minimalistic theme for inline note embeds ── */
+.anki-embed-container:not(.is-full-view) {
+	padding: 6px 8px;
+	border-radius: 10px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+	box-shadow: none;
+}
 
+.anki-embed-container:not(.is-full-view) .anki-embed-header {
+	padding: 0 0 4px 0;
+	margin-bottom: 5px;
+	border: none;
+	border-bottom: 1px solid var(--background-modifier-border);
+	background: transparent;
+	gap: 6px;
+}
 
+.anki-embed-container:not(.is-full-view) .anki-embed-title {
+	min-width: 0;
+	font-size: 0.82rem;
+	font-weight: 600;
+	color: var(--text-muted);
+	background: transparent;
+	padding: 0;
+}
 
+.anki-embed-container:not(.is-full-view) .anki-embed-badge,
+.anki-embed-container:not(.is-full-view) .anki-embed-timer-pill {
+	font-size: 0.72rem;
+	padding: 2px 7px;
+	border-radius: 6px;
+}
 
+.anki-embed-container:not(.is-full-view) .anki-embed-btn-icon {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border-radius: 6px;
+	border: none;
+	background: transparent;
+	color: var(--text-muted);
+	box-shadow: none;
+}
 
+.anki-embed-container:not(.is-full-view) .anki-embed-btn-icon:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-card {
+	flex: 0 0 300px !important;
+	height: 300px !important;
+	min-height: 300px !important;
+	max-height: 300px !important;
+	overflow-y: auto !important;
+	scrollbar-gutter: stable;
+	border-radius: 8px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	box-shadow: none;
+	padding: 8px 10px;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-card::-webkit-scrollbar {
+	width: 7px !important;
+	height: 7px !important;
+	display: block !important;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-card::-webkit-scrollbar-track {
+	background: transparent !important;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-card::-webkit-scrollbar-thumb {
+	background-color: var(--scrollbar-thumb-bg, rgba(128, 128, 128, 0.45)) !important;
+	border-radius: 999px !important;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-actions,
+.anki-embed-container:not(.is-full-view) .anki-embed-footer {
+	margin-top: 5px;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-flip-btn {
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 7px;
+	font-size: 0.8rem;
+	font-weight: 600;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	border: none;
+	box-shadow: none;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-flip-btn:hover {
+	filter: brightness(1.06);
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-picker .anki-embed-flip-btn {
+	flex-shrink: 0;
+	width: 100%;
+	height: 32px;
+	margin-top: 6px;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-ratings {
+	gap: 5px;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-rate-btn {
+	height: 28px;
+	padding: 2px 8px;
+	border-radius: 7px;
+	font-size: 0.78rem;
+	font-weight: 600;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	box-shadow: none;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-rate-btn:hover {
+	background: var(--background-modifier-hover);
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-rate-key {
+	display: none;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-rate-interval {
+	font-size: 0.7rem;
+	opacity: 0.75;
+}
+
+.anki-embed-scroll-hint {
+	display: none;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-scroll-hint {
+	position: absolute;
+	right: 16px;
+	bottom: 44px;
+	z-index: 5;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border-radius: 999px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-muted);
+	font-size: 12px;
+	line-height: 1;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-scroll-hint.is-visible {
+	display: inline-flex;
+}
+
+.anki-embed-container:not(.is-full-view) .anki-embed-scroll-hint:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}

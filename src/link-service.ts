@@ -1,10 +1,13 @@
-import type { App, TFile } from 'obsidian';
+import { TFile, type App } from 'obsidian';
 import {
+	checkFrontmatterForCardId,
+	extractAnkiTagsFromNote,
 	extractCardIdsFromText,
 	extractLinkedCardIdsFromFrontmatter,
+	findMatchingAnkiTag,
 	matchesCardId,
 } from './card-html';
-import type { AnkiEmbedSettings } from './types';
+import type { AnkiEmbedSettings, CardLinkedNotes, CardTagLink } from './types';
 
 /**
  * Synchronizes settings.cardLinks with the note's frontmatter properties.
@@ -296,4 +299,102 @@ export async function linkTagToNote(app: App | undefined, file: TFile, tag: stri
 		}
 		fmData['anki-tags'] = tagList;
 	});
+}
+
+/**
+ * Resolves explicit links, tag-based links, and backlinks for a card across the vault.
+ */
+export function findLinkedNotesForCard(
+	app: App,
+	settings: AnkiEmbedSettings,
+	opts: {
+		cardId?: number;
+		cardTags: string[];
+		sourcePath?: string;
+		scanBacklinks: boolean;
+		scanTagLinks: boolean;
+		saveSettings?: (s: AnkiEmbedSettings) => Promise<void>;
+	}
+): CardLinkedNotes<TFile> {
+	const explicit: TFile[] = [];
+	const backlinks: TFile[] = [];
+	const tagLinks: CardTagLink<TFile>[] = [];
+	const seenPaths = new Set<string>();
+
+	if (opts.sourcePath) {
+		const srcFile = app.vault.getAbstractFileByPath(opts.sourcePath);
+		if (srcFile instanceof TFile) {
+			explicit.push(srcFile);
+			seenPaths.add(srcFile.path);
+		}
+	}
+
+	const cardIdStr = opts.cardId !== undefined ? String(opts.cardId) : '';
+	if (cardIdStr) {
+		const explicitPaths = settings.cardLinks?.[cardIdStr] ?? [];
+		const validExplicitPaths: string[] = [];
+		for (const path of explicitPaths) {
+			const file = app.vault.getAbstractFileByPath(path);
+			if (file instanceof TFile) {
+				const cache = app.metadataCache.getFileCache(file);
+				if (cache?.frontmatter && !checkFrontmatterForCardId(cache.frontmatter, cardIdStr)) {
+					continue;
+				}
+				if (!seenPaths.has(file.path)) {
+					explicit.push(file);
+					seenPaths.add(file.path);
+				}
+				validExplicitPaths.push(path);
+			}
+		}
+		if (validExplicitPaths.length !== explicitPaths.length && settings.cardLinks) {
+			if (validExplicitPaths.length > 0) {
+				settings.cardLinks[cardIdStr] = validExplicitPaths;
+			} else {
+				delete settings.cardLinks[cardIdStr];
+			}
+			if (opts.saveSettings) void opts.saveSettings(settings);
+		}
+	}
+
+	const targetUri1 = cardIdStr ? `cardId=${cardIdStr}` : '';
+	const targetUri2 = cardIdStr ? `card=${cardIdStr}` : '';
+	const targetCid = cardIdStr ? `cid:${cardIdStr}` : '';
+
+	for (const file of app.vault.getMarkdownFiles()) {
+		if (seenPaths.has(file.path)) continue;
+		const cache = app.metadataCache.getFileCache(file);
+		if (!cache) continue;
+
+		if (cardIdStr && cache.frontmatter) {
+			const fm = cache.frontmatter as Record<string, unknown>;
+			if (checkFrontmatterForCardId(fm, cardIdStr)) {
+				explicit.push(file);
+				seenPaths.add(file.path);
+				continue;
+			}
+		}
+
+		if (opts.scanTagLinks && opts.cardTags.length > 0) {
+			const noteTags = extractAnkiTagsFromNote(cache);
+			const matchedTag = findMatchingAnkiTag(opts.cardTags, noteTags);
+			if (matchedTag) {
+				tagLinks.push({ file, matchedTag });
+				seenPaths.add(file.path);
+				continue;
+			}
+		}
+
+		if (!opts.scanBacklinks || !cardIdStr) continue;
+
+		const hasRef = (refs?: Array<{ link: string }>): boolean =>
+			!!refs?.some((r) => r.link.includes(targetUri1) || r.link.includes(targetUri2) || r.link.includes(targetCid));
+
+		if (hasRef(cache.links) || hasRef(cache.embeds) || hasRef(cache.frontmatterLinks)) {
+			backlinks.push(file);
+			seenPaths.add(file.path);
+		}
+	}
+
+	return { explicit, backlinks, tagLinks };
 }

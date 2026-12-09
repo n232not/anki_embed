@@ -11,13 +11,14 @@ An Obsidian plugin that embeds interactive Anki flashcard decks directly into yo
 - **Full AnkiConnect API Coverage**: Strongly-typed wrappers for all 40+ AnkiConnect endpoints (Decks, Cards, Notes, Models, Media, GUI, Stats, and Sync).
 - **AnkiConnect Integration**: Connects locally to Anki via `http://127.0.0.1:8765`.
 - **Card Rating & Sync**: Rate cards and sync review status directly to Anki.
+- **Auto-Sync**: Sync your Anki collection with AnkiWeb on an interval, when you open a deck, or both. Syncs never interrupt a review in progress in Anki desktop.
 - **Learn & Browse Modes**: **🎯 Learn** mode orders cards like Anki (learning steps, due reviews, then new cards) and records every rating in Anki's scheduler. **📋 Browse** mode is a linear preview that never changes your schedule. Toggle between them from the header pill.
 - **Live Sync with Anki Desktop**: Mirror and control the Anki desktop reviewer in real time (`live: true`). Ratings, undo, suspend, and bury in Obsidian happen in Anki, and cards you answer in Anki show up in Obsidian.
 - **Deck Conflict Detection**: If the Anki app has a different deck open than the one you picked, you choose how to continue: **Live** with Anki's deck, **Live** with your deck (switching the Anki app to it), **Offline** with your deck, or **Cancel**. Subdecks of your deck count as the same deck.
 - **Safe Answer Recording**: In learn mode, an answer is saved to Anki before the next card appears. If Anki can't be reached, the card stays on screen and you're told it wasn't graded.
 - **Note Linking**: Link cards to notes through properties (`linked-cards`), backlinks (`obsidian://anki-card?cardId=...`), or Anki tags (`anki-tags`). The **🔗** button on each card lists every linked, tagged, and backlinked note, and opens any of them side by side with your review.
 - **Tag-Based Linking**: Linking a note to a tag also links it to every subtag under it, so a note tagged `AK_Step1_v12::Pathoma::01_Growth_Adaptations` shows up on cards tagged `...::03_Cell_Death`. Real tags are read from Anki, and the list refreshes as soon as you edit a note's properties.
-- **Export Cards to Notes**: Create a new note from a card (`C`) or append it to your daily note or a custom note (`A`), with optional automatic linking.
+- **Export Cards to Notes**: Create a new note from a card (`C`) or append it to your daily note or a custom note (`A`), with optional automatic linking. Turn on **Open created notes side by side** to have new notes open next to your review instead of in a new tab.
 - **Anki Fullscreen Mode**: Distraction-free fullscreen review (`F11` to toggle, `Esc` to exit) with linked notes in a side panel.
 - **Card Counts & Review Heatmap**: Live New / Learn / Review counts in the header and a review history heatmap in the deck picker.
 - **Card Timer**: Optional per-card timer with warning and limit thresholds, plus a streak for cards answered in time.
@@ -70,7 +71,10 @@ An Obsidian plugin that embeds interactive Anki flashcard decks directly into yo
   - `Insert Anki deck embed`: Fuzzy pick an Anki deck and insert code block into active editor.
   - `Insert interactive Anki deck picker`: Inserts `select: true` interactive picker block.
   - `Import Anki notes from CSV/TSV`: Opens a step-by-step modal to paste and map CSV/TSV data directly into an Anki deck.
-  - `Sync Anki collection`: Synchronize your Anki collection directly from Obsidian.
+  - `Sync Anki with AnkiWeb`: Synchronize your Anki collection with AnkiWeb directly from Obsidian.
+  - `Cache Anki deck for offline use`: Snapshot an Anki deck into `_data/anki-quiz/` for offline review.
+  - `Sync cached deck with Anki`: Push new markdown cards and offline FSRS reviews to Anki, and pull Anki-side reviews back.
+  - `Clear cached Anki decks`: Remove JSON deck snapshots from `_data/anki-quiz/decks/`.
   - `Test AnkiConnect connection`: Instant connectivity check with Notice feedback.
   - `Toggle Anki fullscreen review mode`: Enter or exit distraction-free fullscreen review.
   - `Reset Anki view to deck selection`: Return any open Anki view to the deck picker.
@@ -91,6 +95,18 @@ An Obsidian plugin that embeds interactive Anki flashcard decks directly into yo
   - `C` / `A`: Create a note from the card, or append it to a note.
   - `F11` / `Esc`: Toggle / exit Anki fullscreen mode.
   - `R`: Refresh deck session.
+
+## Cached Decks (Offline & Markdown)
+
+Anki Embed supports two kinds of cached decks (both synced with **`Sync cached deck with Anki`**):
+
+1. **External Anki Decks (JSON snapshot)**:
+   - Run **`Cache Anki deck for offline use`** to save a disposable snapshot of an Anki deck into `_data/anki-quiz/decks/` (with offline reviews logged in `_data/anki-quiz/reviews-<device>.jsonl`).
+   - Run **`Sync cached deck with Anki`** when Anki is open to replay offline reviews into Anki without overwriting newer Anki-side reviews.
+2. **Markdown Decks (Obsidian-native, no JSON copy)**:
+   - Create a note under `Quiz/Decks/` (with `deck: MyDeck` in frontmatter), tag any note `#quiz`, or configure **Cached deck folder** (and optional **Cached deck prefix**) in settings.
+   - Write cards as `> [!question]- Question` callouts (with `^id` block IDs) or a `## Take-Home Answers` table.
+   - Run **`Sync cached deck with Anki`** to create the deck and `"Obsidian Quiz"` notes in Anki, push offline FSRS progress, and pull any reviews made directly in Anki back into `_data/quiz/`. Markdown decks are never duplicated into JSON.
 
 ## Prerequisites
 

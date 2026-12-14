@@ -775,6 +775,10 @@ export default class AnkiEmbedPlugin extends Plugin {
 			this.settings.timerWarningSeconds = DEFAULT_SETTINGS.timerWarningSeconds;
 			repaired = true;
 		}
+		if (typeof this.settings.showTaskNotesPomodoro !== 'boolean') {
+			this.settings.showTaskNotesPomodoro = DEFAULT_SETTINGS.showTaskNotesPomodoro;
+			repaired = true;
+		}
 		if (typeof this.settings.timerLimitSeconds !== 'number' || this.settings.timerLimitSeconds <= 0) {
 			this.settings.timerLimitSeconds = DEFAULT_SETTINGS.timerLimitSeconds;
 			repaired = true;
@@ -857,6 +861,10 @@ export default class AnkiEmbedPlugin extends Plugin {
 		}
 		if (!this.settings.keyboardMapping || typeof this.settings.keyboardMapping !== 'object') {
 			this.settings.keyboardMapping = Object.assign({}, DEFAULT_KEYBOARD_MAPPING);
+			repaired = true;
+		} else if (!('Tab' in this.settings.keyboardMapping)) {
+			// existing installs predate the Tab shortcut: pause/resume the card timer
+			this.settings.keyboardMapping.Tab = 'toggle_timer';
 			repaired = true;
 		}
 
@@ -1029,6 +1037,15 @@ class AnkiEmbedSettingTab extends PluginSettingTab {
 							type: 'toggle',
 							key: 'enableCardTimer',
 							defaultValue: DEFAULT_SETTINGS.enableCardTimer,
+						},
+					},
+					{
+						name: 'Show TaskNotes pomodoro timer',
+						desc: 'Show the running TaskNotes pomodoro (focus/break and remaining time) in the fullscreen review footer. Notifications and the status bar are hidden in Anki fullscreen, so this keeps the timer visible while reviewing.',
+						control: {
+							type: 'toggle',
+							key: 'showTaskNotesPomodoro',
+							defaultValue: DEFAULT_SETTINGS.showTaskNotesPomodoro,
 						},
 					},
 					{

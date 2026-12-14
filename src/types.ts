@@ -120,6 +120,7 @@ export const DEFAULT_KEYBOARD_MAPPING: Record<string, RemoteAction> = {
 	'*': 'flag',
 	'c': 'create_card_note',
 	'a': 'append_card_note',
+	'Tab': 'toggle_timer',
 };
 
 export type AnkiAppendTarget = 'daily' | 'custom';
@@ -141,6 +142,8 @@ export interface AnkiEmbedSettings {
 	enableCardTimer: boolean;
 	timerWarningSeconds: number;
 	timerLimitSeconds: number;
+	/** Show the running TaskNotes pomodoro (mode + remaining time) in the fullscreen review footer. */
+	showTaskNotesPomodoro: boolean;
 	enableRatingFlash: boolean;
 	ratingFlashDurationMs: number;
 	ratingFlashTransitionMs: number;
@@ -190,6 +193,7 @@ export const DEFAULT_SETTINGS: AnkiEmbedSettings = {
 	enableCardTimer: false,
 	timerWarningSeconds: 5,
 	timerLimitSeconds: 10,
+	showTaskNotesPomodoro: true,
 	enableRatingFlash: true,
 	ratingFlashDurationMs: 25,
 	ratingFlashTransitionMs: 20,

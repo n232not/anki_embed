@@ -159,7 +159,15 @@ export class DeckPlayer {
 	private isSavingAnswer = false;
 	private hasShownBrowseNotice = false;
 	private cardTimerInterval: number | null = null;
+	private pomodoroInterval: number | null = null;
 	private timeStreak: number = 0;
+	private orbitPanel: HTMLElement | null = null;
+	private orbitStop: (() => void) | null = null;
+	private orbitSeed: number | null = null;
+	/** Solar-system progress kept from before the last break (session only). */
+	private orbitBase = 0;
+	/** One shield: a break with it keeps half your progress; without it, everything resets. Recharges after 20 in a row. */
+	private orbitShield = true;
 	private timerExceededForCurrentCard: boolean = false;
 	private isTimerPaused: boolean = false;
 	private timerPausedElapsedMs: number = 0;
@@ -481,6 +489,16 @@ export class DeckPlayer {
 			if (evt.key === 'F11') {
 				evt.preventDefault();
 				this.toggleAnkiFullscreen();
+				return;
+			}
+
+			// Tab pauses / resumes the card timer (when the timer pill is visible)
+			if (evt.key === 'Tab' && !evt.shiftKey) {
+				const pill = this.container.querySelector<HTMLElement>('.anki-embed-timer-pill');
+				if (!pill) return;   // timer off: leave Tab to move focus as usual
+				evt.preventDefault();
+				evt.stopPropagation();
+				pill.click();
 				return;
 			}
 
@@ -1260,6 +1278,81 @@ export class DeckPlayer {
 		}
 	}
 
+	public stopPomodoroWatcher() {
+		if (this.pomodoroInterval !== null) {
+			window.clearInterval(this.pomodoroInterval);
+			this.pomodoroInterval = null;
+		}
+	}
+
+	/**
+	 * Mirror the TaskNotes pomodoro (mode + remaining time) in the fullscreen footer.
+	 * Notifications and the status-bar timer are hidden in Anki fullscreen, so this keeps
+	 * the timer visible while reviewing. Reads TaskNotes' own service; only pause/resume on click.
+	 */
+	private renderTaskNotesPomodoroPill(parent: HTMLElement): void {
+		this.stopPomodoroWatcher();
+		if (!this.settings.showTaskNotesPomodoro) return;
+		const plugins = (this.app as unknown as { plugins?: { plugins?: Record<string, { pomodoroService?: any }> } } | undefined)
+			?.plugins?.plugins;
+		const svc = plugins?.tasknotes?.pomodoroService;
+		if (!svc?.state) return;
+
+		const pill = parent.createDiv({ cls: 'anki-embed-timer-pill anki-fs-pomodoro-pill is-normal' });
+		const clockEl = pill.createSpan({ cls: 'anki-timer-clock', text: '🍅' });
+		const timeEl = pill.createSpan({ cls: 'anki-pomodoro-time', text: '' });
+		const modeEl = pill.createSpan({ cls: 'anki-pomodoro-mode', text: '' });
+
+		const fmt = (s: number) => {
+			s = Math.max(0, Math.round(s));
+			return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+		};
+
+		let prevType: string | null = svc.state.currentSession?.type ?? null;
+		let doneUntil = 0;
+
+		const paint = () => {
+			const st = svc.state;
+			const cs = st.currentSession;
+			const type: string | null = cs?.type ?? null;
+			const isBreak = cs
+				? type !== 'work'
+				: st.nextSessionType === 'short-break' || st.nextSessionType === 'long-break';
+			const running = !!st.isRunning;
+			const done = Date.now() < doneUntil;
+
+			if (prevType === 'work' && type !== 'work') doneUntil = Date.now() + 8000;
+			prevType = type;
+
+			clockEl.setText(isBreak || done ? '☕' : '🍅');
+			timeEl.setText(done ? 'done' : fmt(st.timeRemaining ?? 0));
+			modeEl.setText(done ? 'break' : isBreak ? 'break' : 'focus');
+			pill.setAttribute(
+				'title',
+				done
+					? 'Pomodoro finished — take a break'
+					: `TaskNotes pomodoro: ${isBreak ? 'break' : 'focus'} ${running ? 'running' : 'paused'} — click to ${running ? 'pause' : 'resume'}`,
+			);
+			pill.classList.toggle('is-paused', !running && !done);
+			pill.classList.toggle('is-normal', running && !done);
+		};
+
+		pill.onclick = () => {
+			const st = svc.state;
+			if (st.isRunning) void svc.pausePomodoro?.();
+			else if (st.currentSession) void svc.resumePomodoro?.();
+		};
+
+		paint();
+		this.pomodoroInterval = window.setInterval(() => {
+			if (!pill.isConnected) {
+				this.stopPomodoroWatcher();
+				return;
+			}
+			paint();
+		}, 500);
+	}
+
 	private getCardElapsedSec(): number {
 		if (this.isTimerPaused) {
 			return this.timerPausedElapsedMs / 1000;
@@ -1268,6 +1361,794 @@ export class DeckPlayer {
 			return (Date.now() - this.cardStartTime) / 1000;
 		}
 		return 0;
+	}
+
+	/** Streak constellations (full-screen overlay). Each card answered under the time limit lights the next star of a real
+	 *  constellation and draws its lines; finishing one names it and tucks it into the sky, then the next begins.
+	 *  Idle motion: twinkling sky, drifting nebula, shooting stars, and a pulsing marker where the next star will appear. */
+	private toggleOrbit() {
+		if (this.orbitPanel?.isConnected) {
+			this.closeOrbit();
+			return;
+		}
+		const orbitMode = localStorage.getItem('anki-orbit-mode');
+		if (orbitMode === 'solar') { this.openSolar(); return; }
+		if (orbitMode === 'timer') { this.openTimer(); return; }
+		const host = this.container;
+		if (this.orbitSeed === null) this.orbitSeed = Math.floor(Math.random() * 2147483647);
+		const rng = ((seed: number) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; })(this.orbitSeed);
+
+		// ── constellations (shapes follow the real star figures; coordinates normalised to a unit box, y down) ──
+		type Con = { name: string; pts: [number, number][]; edges: [number, number][] };
+		const CONS: Con[] = [
+			{ name: 'Cassiopeia', pts: [[0, 0.35], [0.24, 0.7], [0.48, 0.42], [0.74, 0.72], [1, 0.3]], edges: [[0, 1], [1, 2], [2, 3], [3, 4]] },
+			{ name: 'Lyra', pts: [[0.5, 0], [0.38, 0.32], [0.64, 0.36], [0.56, 0.86], [0.3, 0.8]], edges: [[0, 1], [0, 2], [1, 2], [1, 4], [2, 3], [3, 4]] },
+			{ name: 'Cygnus', pts: [[0.5, 0], [0.5, 0.38], [0.52, 0.66], [0.55, 1], [0.12, 0.28], [0.88, 0.5]], edges: [[0, 1], [1, 2], [2, 3], [4, 1], [1, 5]] },
+			{ name: 'Big Dipper', pts: [[0, 0.18], [0.2, 0.28], [0.36, 0.38], [0.52, 0.5], [0.56, 0.82], [0.9, 0.88], [0.94, 0.55]], edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 3]] },
+			{ name: 'Little Dipper', pts: [[0.92, 0.08], [0.76, 0.22], [0.6, 0.32], [0.44, 0.42], [0.28, 0.4], [0.18, 0.66], [0.38, 0.72]], edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 3]] },
+			{ name: 'Orion', pts: [[0.48, 0], [0.22, 0.16], [0.74, 0.2], [0.42, 0.5], [0.5, 0.53], [0.58, 0.56], [0.3, 0.92], [0.8, 0.86]], edges: [[0, 1], [0, 2], [1, 3], [2, 5], [3, 4], [4, 5], [3, 6], [5, 7]] },
+			{ name: 'Leo', pts: [[0.18, 0.62], [0.3, 0.38], [0.24, 0.2], [0.34, 0.06], [0.48, 0.1], [0.72, 0.34], [0.96, 0.52], [0.7, 0.62]], edges: [[0, 1], [1, 2], [2, 3], [3, 4], [1, 5], [5, 6], [6, 7], [7, 0]] },
+			{ name: 'Scorpius', pts: [[0.1, 0.05], [0.18, 0.12], [0.12, 0.24], [0.3, 0.3], [0.38, 0.42], [0.44, 0.56], [0.48, 0.7], [0.56, 0.82], [0.7, 0.9], [0.84, 0.86], [0.88, 0.74]], edges: [[0, 1], [1, 2], [1, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10]] },
+		];
+		// a small one first for a quick win, then the rest in a per-session shuffle
+		const small = CONS.filter(c => c.pts.length <= 5);
+		const first = small[Math.floor(rng() * small.length)] ?? CONS[0]!;
+		const rest = CONS.filter(c => c !== first);
+		for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [rest[i], rest[j]] = [rest[j]!, rest[i]!]; }
+		const ORDER = [first, ...rest];
+		const conAt = (k: number): Con => ORDER[k % ORDER.length]!;
+		const locate = (s: number) => { let k = 0, left = s; while (left >= conAt(k).pts.length) { left -= conAt(k).pts.length; k++; } return { k, lit: left }; };
+		const P = (c: Con, i: number) => { const q = c.pts[i] ?? [0.5, 0.5]; return { x: 48 + q[0] * 104, y: 44 + q[1] * 104 }; };
+		// where finished constellations rest, around the edge of the sky
+		const SLOTS = [{ x: 22, y: 22 }, { x: 178, y: 22 }, { x: 22, y: 178 }, { x: 178, y: 178 }, { x: 100, y: 15 }, { x: 100, y: 186 }, { x: 14, y: 100 }, { x: 186, y: 100 }];
+
+		// ── panel ──
+		const { panel, pill: streakPill } = this.makeOrbitPanel('anki-sky-overlay', 'sky');
+
+		const svgNS = 'http://www.w3.org/2000/svg';
+		const mk = (tag: string, attrs: Record<string, string>, parent: Element): SVGElement => {
+			const el = document.createElementNS(svgNS, tag) as SVGElement;
+			for (const k of Object.keys(attrs)) el.setAttribute(k, attrs[k] ?? '');
+			parent.appendChild(el);
+			return el;
+		};
+		const svg = mk('svg', { viewBox: '0 0 200 200', class: 'anki-sky-svg' }, panel);
+		const defs = mk('defs', {}, svg);
+		const bgG = mk('radialGradient', { id: 'ankiSkyBg', cx: '50%', cy: '42%', r: '75%' }, defs);
+		mk('stop', { offset: '0%', 'stop-color': '#2b3290' }, bgG);
+		mk('stop', { offset: '100%', 'stop-color': '#0c0e2e' }, bgG);
+		const nebA = mk('radialGradient', { id: 'ankiSkyNebA' }, defs);
+		mk('stop', { offset: '0%', 'stop-color': '#ff7ad9', 'stop-opacity': '0.35' }, nebA);
+		mk('stop', { offset: '100%', 'stop-color': '#ff7ad9', 'stop-opacity': '0' }, nebA);
+		const nebB = mk('radialGradient', { id: 'ankiSkyNebB' }, defs);
+		mk('stop', { offset: '0%', 'stop-color': '#4fd2ff', 'stop-opacity': '0.3' }, nebB);
+		mk('stop', { offset: '100%', 'stop-color': '#4fd2ff', 'stop-opacity': '0' }, nebB);
+		mk('rect', { width: '200', height: '200', fill: 'url(#ankiSkyBg)' }, svg);
+		const fieldG = mk('g', {}, svg);
+		for (let i = 0; i < 24; i++) {
+			mk('circle', { cx: (rng() * 200).toFixed(1), cy: (rng() * 200).toFixed(1), r: (0.35 + rng() * 0.75).toFixed(2), class: 'anki-sky-twinkle', style: `animation-delay:${(-rng() * 5).toFixed(2)}s;animation-duration:${(2.6 + rng() * 3).toFixed(2)}s` }, fieldG);
+		}
+		const shootG = mk('g', {}, svg);
+		const minisG = mk('g', { class: 'anki-sky-minis' }, svg);
+		const ghost = mk('circle', { cx: '100', cy: '100', r: '5', class: 'anki-sky-ghost' }, svg);
+		let activeWrap = mk('g', { class: 'anki-sky-active' }, svg);
+		let linesG = mk('g', {}, activeWrap);
+		let starsG = mk('g', {}, activeWrap);
+		const newActive = () => {
+			activeWrap.remove();
+			activeWrap = mk('g', { class: 'anki-sky-active' }, svg);
+			linesG = mk('g', {}, activeWrap);
+			starsG = mk('g', {}, activeWrap);
+		};
+
+		const barWrap = panel.createDiv({ cls: 'anki-sky-bar-wrap' });
+		const barLabel = barWrap.createDiv({ cls: 'anki-sky-bar-label' });
+		const bar = barWrap.createDiv({ cls: 'anki-sky-bar' });
+		const barFill = bar.createDiv({ cls: 'anki-sky-bar-fill' });
+		const cap = panel.createDiv({ cls: 'anki-orb-cap' });
+
+		// ── drawing helpers ──
+		const SPARK = 'M 0 -7.5 C 1 -1 1 -1 7.5 0 C 1 1 1 1 0 7.5 C -1 1 -1 1 -7.5 0 C -1 -1 -1 -1 0 -7.5 Z';
+		const makeStar = (x: number, y: number, animate: boolean) => {
+			const outer = mk('g', { transform: `translate(${x.toFixed(2)} ${y.toFixed(2)})` }, starsG);
+			const inner = mk('g', { class: animate ? 'anki-sky-star anki-sky-pop' : 'anki-sky-star', style: animate ? '' : `animation-delay:${(-rng() * 3).toFixed(2)}s` }, outer);
+			mk('circle', { r: '9', class: 'anki-sky-star-glow' }, inner);
+			mk('path', { d: SPARK, class: 'anki-sky-star-shape' }, inner);
+			mk('circle', { r: '2.2', class: 'anki-sky-star-core' }, inner);
+		};
+		const makeLine = (a: { x: number; y: number }, b: { x: number; y: number }, animate: boolean) => {
+			mk('path', { d: `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} L ${b.x.toFixed(2)} ${b.y.toFixed(2)}`, pathLength: '1', class: animate ? 'anki-sky-line anki-sky-line-in' : 'anki-sky-line' }, linesG);
+		};
+		const spark = (x: number, y: number, dist: number, big: boolean) => {
+			const a = Math.random() * Math.PI * 2;
+			const d = dist * (0.7 + Math.random() * 0.5);
+			const el = mk('circle', { cx: String(x), cy: String(y), r: big ? '2.2' : '1.5', class: big ? 'anki-spark anki-spark-big' : 'anki-spark' }, svg);
+			el.style.setProperty('--dx', `${(Math.cos(a) * d).toFixed(1)}px`);
+			el.style.setProperty('--dy', `${(Math.sin(a) * d).toFixed(1)}px`);
+			window.setTimeout(() => el.remove(), big ? 1200 : 800);
+		};
+		const addStar = (c: Con, i: number, animate: boolean) => {
+			const p = P(c, i);
+			makeStar(p.x, p.y, animate);
+			c.edges.filter(([a, b]) => Math.max(a, b) === i).forEach(([a, b]) => makeLine(P(c, a), P(c, b), animate));
+			if (animate) {
+				for (let k = 0; k < 7; k++) spark(p.x, p.y, 16, false);
+				const pl = panel.createDiv({ cls: 'anki-plus-one', text: '+1' });
+				window.setTimeout(() => pl.remove(), 950);
+			}
+		};
+		const miniEls: (SVGElement | undefined)[] = [];
+		const drawMini = (k: number) => {
+			const c = conAt(k);
+			const si = k % SLOTS.length;
+			const slot = SLOTS[si]!;
+			miniEls[si]?.remove();
+			const g = mk('g', { class: 'anki-sky-mini', style: `animation-delay:${(-rng() * 4).toFixed(2)}s` }, minisG);
+			const m = (i: number) => { const q = c.pts[i] ?? [0.5, 0.5]; return { x: slot.x + (q[0] - 0.5) * 24, y: slot.y + (q[1] - 0.5) * 24 }; };
+			c.edges.forEach(([a, b]) => { const A = m(a), B = m(b); mk('line', { x1: A.x.toFixed(1), y1: A.y.toFixed(1), x2: B.x.toFixed(1), y2: B.y.toFixed(1), class: 'anki-sky-mini-line' }, g); });
+			c.pts.forEach((_, i) => { const A = m(i); mk('circle', { cx: A.x.toFixed(1), cy: A.y.toFixed(1), r: '0.9', class: 'anki-sky-mini-star' }, g); });
+			miniEls[si] = g;
+		};
+		const setGhost = (c: Con, lit: number) => {
+			if (lit < c.pts.length) {
+				const p = P(c, lit);
+				ghost.setAttribute('cx', p.x.toFixed(2));
+				ghost.setAttribute('cy', p.y.toFixed(2));
+				ghost.style.display = '';
+			} else ghost.style.display = 'none';
+		};
+		const limit = () => this.config.timerLimit ?? this.settings.timerLimitSeconds;
+		const updateUI = (s: number) => {
+			const { k, lit } = locate(s);
+			const c = conAt(k);
+			streakPill.setText(String(s));
+			barLabel.setText(`${c.name} · ${lit} / ${c.pts.length}`);
+			barFill.style.width = `${(lit / c.pts.length) * 100}%`;
+			cap.setText(s === 0 ? `answer a card under ${limit()}s to light a star` : `${c.pts.length - lit} more to finish ${c.name}`);
+		};
+		const fullRender = (s: number) => {
+			minisG.querySelectorAll('.anki-sky-mini').forEach(el => el.remove());
+			miniEls.length = 0;
+			minisG.classList.remove('anki-sky-fade');
+			newActive();
+			const { k, lit } = locate(s);
+			for (let c = Math.max(0, k - SLOTS.length); c < k; c++) drawMini(c);
+			for (let i = 0; i < lit; i++) addStar(conAt(k), i, false);
+			setGhost(conAt(k), lit);
+		};
+
+		// ── big moments ──
+		let busy = false;
+		const showBanner = (text: string) => {
+			const b = panel.createDiv({ cls: 'anki-sky-banner', text });
+			window.setTimeout(() => b.remove(), 1900);
+		};
+		const complete = (k: number) => {
+			busy = true;
+			const c = conAt(k);
+			barFill.style.width = '100%';
+			ghost.style.display = 'none';
+			activeWrap.classList.add('anki-sky-complete');
+			window.setTimeout(() => {
+				showBanner(`${c.name}!`);
+				for (let i = 0; i < 18; i++) spark(100, 96, 80, true);
+			}, 450);
+			window.setTimeout(() => {
+				const slot = SLOTS[k % SLOTS.length]!;
+				const w = activeWrap as unknown as SVGGElement;
+				w.style.transition = 'transform 0.9s cubic-bezier(0.5, 0, 0.2, 1), opacity 0.9s ease';
+				w.style.transform = `translate(${slot.x - 100}px, ${slot.y - 96}px) scale(0.22)`;
+				w.style.opacity = '0.6';
+			}, 1500);
+			window.setTimeout(() => {
+				if (!panel.isConnected) return;
+				drawMini(k);
+				newActive();
+				setGhost(conAt(k + 1), 0);
+				busy = false;
+				updateUI(lastS);
+			}, 2450);
+		};
+		const breakAll = () => {
+			busy = true;
+			panel.classList.add('anki-orbit-break');
+			activeWrap.classList.add('anki-sky-fade');
+			minisG.classList.add('anki-sky-fade');
+			window.setTimeout(() => {
+				panel.classList.remove('anki-orbit-break');
+				fullRender(0);
+				busy = false;
+				updateUI(lastS);
+			}, 700);
+		};
+		const step = (s: number) => {
+			const now = locate(s), was = locate(s - 1);
+			const c = conAt(was.k);
+			addStar(c, was.lit, true);
+			if (now.k !== was.k) complete(was.k);
+			else setGhost(c, now.lit);
+		};
+
+		// ── idle: shooting stars every so often ──
+		let shootTimer = 0;
+		const shoot = () => {
+			if (!panel.isConnected) return;
+			const x = 20 + Math.random() * 110, y = 10 + Math.random() * 60;
+			const el = mk('path', { d: `M ${x.toFixed(1)} ${y.toFixed(1)} l 44 18`, pathLength: '1', class: 'anki-sky-shoot' }, shootG);
+			window.setTimeout(() => el.remove(), 1300);
+			shootTimer = window.setTimeout(shoot, 6000 + Math.random() * 9000);
+		};
+		shootTimer = window.setTimeout(shoot, 2500);
+
+		let lastS = -1;
+		const paint = () => {
+			if (!panel.isConnected || busy) return;
+			const s = this.timeStreak;
+			if (s === lastS) return;
+			const prev = lastS;
+			lastS = s;
+			if (prev >= 0 && s === prev + 1) step(s);
+			else if (prev > 0 && s === 0) { breakAll(); return; }
+			else fullRender(s);
+			if (!busy) updateUI(s);
+			else streakPill.setText(String(s));
+		};
+		paint();
+		this.orbitPanel = panel;
+		const timer = window.setInterval(paint, 200);
+		this.orbitStop = () => { window.clearInterval(timer); window.clearTimeout(shootTimer); };
+	}
+
+	/** Shared overlay shell for both streak modes: header (streak pill, mode switch, drag grip, close), draggable, remembers its spot. */
+	private makeOrbitPanel(cls: string, mode: 'sky' | 'solar' | 'timer') {
+		const host = this.container;
+		const panel = host.createDiv({ cls: `anki-orbit-overlay ${cls}` });
+		let saved: { x: number; y: number } | null = null;
+		try { saved = JSON.parse(localStorage.getItem('anki-orbit-pos') || 'null'); } catch { saved = null; }
+		if (saved) { panel.style.left = `${saved.x}px`; panel.style.top = `${saved.y}px`; }
+		else { panel.style.right = '18px'; panel.style.bottom = '18px'; }
+		const head = panel.createDiv({ cls: 'anki-orbit-head' });
+		head.createSpan({ cls: 'anki-orbit-title', text: 'streak' });
+		const pill = head.createSpan({ cls: 'anki-sky-pill', text: '0' });
+		const NEXT = { sky: 'solar', solar: 'timer', timer: 'sky' } as const;
+		const ICON = { sky: '✦', solar: '◎', timer: '◔' } as const;
+		const NAME = { sky: 'constellations', solar: 'solar system', timer: 'timer' } as const;
+		const next = NEXT[mode];
+		const modeBtn = head.createSpan({ cls: 'anki-orbit-mode', text: ICON[next], attr: { title: `Switch to ${NAME[next]}` } });
+		modeBtn.addEventListener('click', e => {
+			e.stopPropagation();
+			localStorage.setItem('anki-orbit-mode', next);
+			this.closeOrbit();
+			this.toggleOrbit();
+		});
+		head.createSpan({ cls: 'anki-orbit-grip', text: '⠿' });
+		const closeBtn = head.createSpan({ cls: 'anki-orbit-close', text: '×' });
+		closeBtn.addEventListener('click', e => { e.stopPropagation(); this.closeOrbit(); });
+		head.addEventListener('pointerdown', ev => {
+			if ((ev.target as HTMLElement).closest('.anki-orbit-close, .anki-orbit-mode')) return;
+			const hostRect = host.getBoundingClientRect();
+			const pr = panel.getBoundingClientRect();
+			const dx = ev.clientX - pr.left, dy = ev.clientY - pr.top;
+			head.setPointerCapture(ev.pointerId);
+			const move = (e: PointerEvent) => {
+				const x = Math.max(0, Math.min(hostRect.width - pr.width, e.clientX - dx - hostRect.left));
+				const y = Math.max(0, Math.min(hostRect.height - pr.height, e.clientY - dy - hostRect.top));
+				panel.style.left = `${x}px`; panel.style.top = `${y}px`;
+				panel.style.right = 'auto'; panel.style.bottom = 'auto';
+			};
+			const up = () => {
+				head.removeEventListener('pointermove', move);
+				head.removeEventListener('pointerup', up);
+				localStorage.setItem('anki-orbit-pos', JSON.stringify({ x: parseFloat(panel.style.left) || 0, y: parseFloat(panel.style.top) || 0 }));
+			};
+			head.addEventListener('pointermove', move);
+			head.addEventListener('pointerup', up);
+		});
+		return { panel, head, pill };
+	}
+
+	/** Streak solar system (full-screen overlay, second mode). Card 1 already shows a glowing sun with a planet in orbit.
+	 *  Answers 1–6 add one planet per orbit, 7–24 fill orbits with more planets, 25–66 grow whole orbits.
+	 *  Rare one-off milestones: 50 a ring on the largest planet, 75 an asteroid belt between two orbits,
+	 *  90 a single moon around the outermost planet. The sun warms at 25 / 50 / 75 and every 100 answers zoom out. */
+	private openSolar() {
+		if (this.orbitSeed === null) this.orbitSeed = Math.floor(Math.random() * 2147483647);
+		const rng = ((seed: number) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; })(this.orbitSeed);
+		const { panel, head, pill } = this.makeOrbitPanel('anki-sky-overlay anki-sol-overlay', 'solar');
+		// shield icon in the header: lit when you have it, hollow while it recharges
+		const shieldIco = createSpan({ cls: 'anki-sol-shield-ico', text: '⬢', attr: { title: 'Shield: absorbs one break (you keep half). Recharges after 20 in a row.' } });
+		head.insertBefore(shieldIco, pill.nextSibling);
+
+		const svgNS = 'http://www.w3.org/2000/svg';
+		const mk = (tag: string, attrs: Record<string, string>, parent: Element): SVGElement => {
+			const el = document.createElementNS(svgNS, tag) as SVGElement;
+			for (const k of Object.keys(attrs)) el.setAttribute(k, attrs[k] ?? '');
+			parent.appendChild(el);
+			return el;
+		};
+		// rotate a group forever around (cx, cy) in its own coordinates (SMIL, so nested orbits just work)
+		const spin = (g: Element, cx: number, cy: number, dur: number, phase: number, reverse = false) => {
+			mk('animateTransform', {
+				attributeName: 'transform', type: 'rotate', additive: 'sum',
+				from: `${phase} ${cx} ${cy}`, to: `${phase + (reverse ? -360 : 360)} ${cx} ${cy}`,
+				dur: `${dur.toFixed(2)}s`, repeatCount: 'indefinite',
+			}, g);
+		};
+
+		const svg = mk('svg', { viewBox: '0 0 200 200', class: 'anki-sky-svg anki-sol-svg' }, panel);
+		const defs = mk('defs', {}, svg);
+		const bg = mk('radialGradient', { id: 'ankiSolBg', cx: '50%', cy: '50%', r: '70%' }, defs);
+		mk('stop', { offset: '0%', 'stop-color': '#151a44' }, bg);
+		mk('stop', { offset: '100%', 'stop-color': '#04050f' }, bg);
+		const sunGrad = mk('radialGradient', { id: 'ankiSolSun' }, defs);
+		const sunStop0 = mk('stop', { offset: '0%', 'stop-color': '#ffffff' }, sunGrad);
+		const sunStop1 = mk('stop', { offset: '55%', 'stop-color': '#ffcf3f' }, sunGrad);
+		const sunStop2 = mk('stop', { offset: '100%', 'stop-color': '#ffcf3f', 'stop-opacity': '0' }, sunGrad);
+		void sunStop0;
+		mk('rect', { width: '200', height: '200', fill: 'url(#ankiSolBg)' }, svg);
+		for (let i = 0; i < 10; i++) {
+			mk('circle', { cx: (rng() * 200).toFixed(1), cy: (rng() * 200).toFixed(1), r: (0.3 + rng() * 0.5).toFixed(2), class: 'anki-sky-twinkle', style: `animation-delay:${(-rng() * 5).toFixed(2)}s;animation-duration:${(3 + rng() * 3).toFixed(2)}s` }, svg);
+		}
+		const ticksG = mk('g', { class: 'anki-sol-ticks' }, svg);
+		const ticks: SVGElement[] = [];
+		for (let i = 0; i < 100; i++) {
+			const a = (i / 100) * Math.PI * 2 - Math.PI / 2;
+			const r0 = 93.5, r1 = 97.5;
+			ticks.push(mk('line', { x1: (100 + r0 * Math.cos(a)).toFixed(2), y1: (100 + r0 * Math.sin(a)).toFixed(2), x2: (100 + r1 * Math.cos(a)).toFixed(2), y2: (100 + r1 * Math.sin(a)).toFixed(2), class: 'anki-sol-tick' }, ticksG));
+		}
+		const systemG = mk('g', { class: 'anki-sol-system' }, svg);
+		const orbitsG = mk('g', {}, systemG);
+		const beltG = mk('g', {}, systemG);
+		const planetsG = mk('g', {}, systemG);
+		const sunHalo = mk('circle', { cx: '100', cy: '100', r: '26', fill: 'url(#ankiSolSun)', class: 'anki-sol-halo' }, systemG);
+		const sun = mk('circle', { cx: '100', cy: '100', r: '10', class: 'anki-sol-sun' }, systemG);
+		const num = mk('text', { x: '100', y: '104', 'text-anchor': 'middle', class: 'anki-sol-num' }, systemG);
+		const cap = panel.createDiv({ cls: 'anki-orb-cap' });
+		// the shield: a hex-segmented force field around the centre; while it recharges, an arc fills toward full
+		const SHIELD_AFTER = 20;
+		const shieldG = mk('g', { class: 'anki-sol-shield' }, svg);
+		const shieldRing = mk('circle', { cx: '100', cy: '100', r: '19.5', class: 'anki-sol-shield-ring' }, shieldG);
+		spin(shieldRing, 100, 100, 24, 0);
+		const shieldArc = mk('circle', { cx: '100', cy: '100', r: '19.5', pathLength: '1', transform: 'rotate(-90 100 100)', class: 'anki-sol-shield-arc' }, shieldG);
+
+		// ── the system's layout is fixed per session: 8 orbits, each planet with its own colour, size and speed ──
+		// ── one ordered system: 6 orbits, each with its own hue (cyan on the inside → pink on the outside) ──
+		//    Ladder: 1–6 one planet per orbit · 7–24 orbits fill up to 4 planets each · 25–66 whole orbits grow and warm in colour
+		//    The sun shifts colour smoothly the whole way (gold → orange → white → blue), with banners at 25 / 50 / 75.
+		const HUES = [190, 205, 228, 258, 288, 322];
+		const SLOT_OFFSETS = [0, 180, 90, 270];        // where extra planets sit on an orbit, so they stay evenly spread
+		const PLAN = Array.from({ length: 6 }, (_, i) => {
+			const ring = 25 + i * 11.5;   // outermost planet stays inside the progress ring even fully grown
+			return {
+				ring,
+				hue: HUES[i] ?? 200,
+				size: 3.2 + i * 0.4,
+				dur: 5 + Math.pow(ring / 25, 1.5) * 5,      // outer orbits are slower, as in a real system
+				phase: i * 60,
+				level: 0,                                    // growth level: bigger and warmer each step
+				bodies: [] as { at: SVGElement; grow: SVGElement; body: SVGElement; fills: SVGElement[]; size: number }[],
+			};
+		});
+		const colorOf = (p: { hue: number; level: number }) => `hsl(${(p.hue + p.level * 7) % 360} ${88 - p.level * 2}% ${62 + p.level * 2.5}%)`;
+		const SUN = [
+			{ at: 0, color: '#ffcf3f', name: '' },
+			{ at: 25, color: '#ff9a3c', name: 'Orange giant' },
+			{ at: 50, color: '#fff1c9', name: 'White star' },
+			{ at: 75, color: '#8fd0ff', name: 'Blue giant' },
+			{ at: 99, color: '#c79bff', name: '' },
+		];
+		const hex = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+		const sunStage = (s: number) => {
+			// smooth blend between the two neighbouring stages
+			const i = Math.max(0, SUN.findIndex(x => x.at > s) - 1);
+			const a = SUN[i] ?? SUN[0]!, b = SUN[i + 1] ?? a;
+			const t = b.at === a.at ? 0 : Math.min(1, (s - a.at) / (b.at - a.at));
+			const A = hex(a.color), Bc = hex(b.color);
+			const c = A.map((v, k) => Math.round(v + ((Bc[k] ?? v) - v) * t));
+			return { color: `rgb(${c[0]}, ${c[1]}, ${c[2]})` };
+		};
+
+		const addPlanet = (i: number, pop: boolean) => {
+			const p = PLAN[i]!;
+			const slot = p.bodies.length;
+			if (slot >= SLOT_OFFSETS.length) return;
+			const col = colorOf(p);
+			if (slot === 0) mk('circle', { cx: '100', cy: '100', r: p.ring.toFixed(1), class: pop ? 'anki-sol-path anki-sol-path-in' : 'anki-sol-path', style: `--c:${col}` }, orbitsG);
+			const g = mk('g', {}, planetsG);
+			spin(g, 100, 100, p.dur, p.phase + (SLOT_OFFSETS[slot] ?? 0));   // same speed as the others on this orbit
+			const at = mk('g', { transform: `translate(${(100 + p.ring).toFixed(1)} 100)` }, g);
+			const grow = mk('g', { transform: `scale(${(1 + p.level * 0.1).toFixed(2)})` }, at);
+			const size = slot === 0 ? p.size : p.size * 0.8;   // the first planet on each orbit stays the largest
+			const body = mk('g', { class: pop ? 'anki-sol-body anki-sol-pop' : 'anki-sol-body' }, grow);
+			const glow = mk('circle', { r: (size * 2.2).toFixed(2), fill: col, class: 'anki-sol-glow' }, body);
+			const disc = mk('circle', { r: size.toFixed(2), fill: col, class: 'anki-sol-planet' }, body);
+			mk('circle', { cx: (-size * 0.3).toFixed(2), cy: (-size * 0.3).toFixed(2), r: (size * 0.35).toFixed(2), class: 'anki-sol-shine' }, body);
+			p.bodies.push({ at, grow, body, fills: [glow, disc], size });
+		};
+		// a whole orbit grows a step: every planet on it gets bigger and its colour warms a little
+		const MAX_LEVEL = 7;
+		const growOrbit = (i: number, pop: boolean) => {
+			const p = PLAN[i]!;
+			if (!p.bodies.length || p.level >= MAX_LEVEL) return;
+			p.level += 1;
+			const col = colorOf(p);
+			p.bodies.forEach(b => {
+				b.grow.setAttribute('transform', `scale(${(1 + p.level * 0.1).toFixed(2)})`);
+				b.fills.forEach(f => f.setAttribute('fill', col));
+				if (pop) {
+					b.body.classList.remove('anki-sol-bump');
+					void (b.body as unknown as SVGGraphicsElement).getBBox();
+					b.body.classList.add('anki-sol-bump');
+				}
+			});
+			orbitsG.querySelectorAll('.anki-sol-path')[i]?.setAttribute('style', `--c:${col}`);
+		};
+		const unlock = (k: number, pop: boolean) => {
+			if (k < 6) addPlanet(k, pop);
+			else if (k < 24) addPlanet((k - 6) % 6, pop);
+			else if (k < 24 + 6 * MAX_LEVEL) growOrbit((k - 24) % 6, pop);
+		};
+		// ── rare one-off milestones (50 / 75 / 90): each one is an event, never a routine step ──
+		//   50: a ring settles around the largest planet      75: an asteroid belt forms between two orbits
+		//   90: a single moon appears around the outermost planet
+		const addWorldRing = (pop: boolean) => {
+			// the largest planet, excluding the outermost orbit's world (that one gets the moon at 90)
+			let best: (typeof PLAN)[number] | null = null;
+			for (let i = 0; i < PLAN.length - 1; i++) {
+				const p = PLAN[i]!;
+				if (p.bodies[0] && (!best || p.size > best.size)) best = p;
+			}
+			if (!best) return;
+			const b = best.bodies[0]!;
+			if (b.grow.classList.contains('has-ring')) return;
+			b.grow.classList.add('has-ring');
+			const col = colorOf(best);
+			const ringG = mk('g', { class: 'anki-sol-ringg' }, b.grow);
+			[1.9, 2.55].forEach(k => {
+				mk('ellipse', { cx: '0', cy: '0', rx: (b.size * k).toFixed(2), ry: (b.size * k * 0.26).toFixed(2), transform: 'rotate(-18)', class: pop ? 'anki-sol-ring anki-sol-pop' : 'anki-sol-ring', style: `stroke:${col}` }, ringG);
+			});
+			// keep the ring behind the planet's disc
+			b.grow.insertBefore(ringG, b.grow.firstChild);
+			if (pop) b.body.classList.add('anki-sol-bump');
+		};
+		const buildBelt = (pop: boolean) => {
+			if (beltG.childElementCount) return;
+			const r = (PLAN[3]!.ring + PLAN[4]!.ring) / 2;   // between the 4th and 5th orbits
+			const beltSpin = mk('g', {}, beltG);
+			spin(beltSpin, 100, 100, 140, 0);
+			const n = 44;
+			for (let i = 0; i < n; i++) {
+				const a = (i / n) * Math.PI * 2 + (rng() - 0.5) * 0.14;
+				const rr = r + (rng() - 0.5) * 2.4;
+				mk('circle', { cx: (100 + rr * Math.cos(a)).toFixed(2), cy: (100 + rr * Math.sin(a)).toFixed(2), r: (0.16 + rng() * 0.26).toFixed(2), class: pop ? 'anki-sol-rock anki-sol-pop' : 'anki-sol-rock' }, beltSpin);
+			}
+		};
+		const addMoon = (pop: boolean) => {
+			const b = PLAN[5]?.bodies[0];   // outermost orbit's first planet
+			if (!b || b.at.classList.contains('has-moon')) return;
+			b.at.classList.add('has-moon');
+			const orbitR = b.size + 4;
+			const orbitG = mk('g', {}, b.at);
+			mk('circle', { cx: '0', cy: '0', r: orbitR.toFixed(2), class: 'anki-sol-moon-path' }, orbitG);
+			const moonSpin = mk('g', {}, orbitG);
+			spin(moonSpin, 0, 0, 9, 0);
+			mk('circle', { cx: orbitR.toFixed(2), cy: '0', r: '1.15', class: pop ? 'anki-sol-moon anki-sol-pop' : 'anki-sol-moon' }, moonSpin);
+			if (pop) b.body.classList.add('anki-sol-bump');
+		};
+		const applyMilestones = (w: number, pop: boolean) => {
+			if (w >= 50) addWorldRing(pop && w === 50);
+			if (w >= 75) buildBelt(pop && w === 75);
+			if (w >= 90) addMoon(pop && w === 90);
+		};
+		const nextLabel = (s: number) => {
+			if (s < 6) return `planet ${s + 1}`;
+			if (s < 24) return 'another planet on an orbit';
+			if (s < 50) return 'a bigger orbit · ringed world at 50';
+			if (s < 75) return 'an asteroid belt at 75';
+			if (s < 90) return 'a moon at 90';
+			return 'the zoom-out at 100';
+		};
+		const paintSun = (s: number) => {
+			const st = sunStage(s);
+			sunStop1.setAttribute('stop-color', st.color);
+			sunStop2.setAttribute('stop-color', st.color);
+			sun.setAttribute('fill', st.color);
+			const r = 9 + Math.min(4, s / 12);   // grows a little, never swallows the inner orbits
+			sun.setAttribute('r', r.toFixed(2));
+			sunHalo.setAttribute('r', (r * 1.9).toFixed(2));
+		};
+		const clearAll = () => {
+			orbitsG.replaceChildren(); planetsG.replaceChildren(); beltG.replaceChildren();
+			PLAN.forEach(p => { p.level = 0; p.bodies = []; });
+			systemG.classList.remove('anki-sol-scatter');
+		};
+		// ── zoom-out ladder: every 100 answers the scene pulls back and becomes one point in something bigger ──
+		//    epoch 0 (1–99) solar system · epoch 1 (100–199) galaxy · epoch 2+ (200+) galaxy cluster
+		const galaxyG = mk('g', { class: 'anki-gal' }, svg);
+		svg.insertBefore(galaxyG, systemG);
+		const galDefs = mk('radialGradient', { id: 'ankiGalCore' }, defs);
+		mk('stop', { offset: '0%', 'stop-color': '#ffffff' }, galDefs);
+		mk('stop', { offset: '35%', 'stop-color': '#ffe6b0', 'stop-opacity': '0.9' }, galDefs);
+		mk('stop', { offset: '100%', 'stop-color': '#ff9ad5', 'stop-opacity': '0' }, galDefs);
+		const ARM_COLORS = ['#9fd8ff', '#ffb3e6', '#c8b6ff'];
+		let galSpin: SVGElement = mk('g', {}, galaxyG);
+		let galCoreGlow: SVGElement = mk('circle', { cx: '100', cy: '100', r: '16', fill: 'url(#ankiGalCore)', class: 'anki-gal-coreglow' }, galaxyG);
+		let galCore: SVGElement = mk('circle', { cx: '100', cy: '100', r: '3.5', class: 'anki-gal-core' }, galaxyG);
+		let armCount = [0, 0, 0];
+		const haze = mk('radialGradient', { id: 'ankiGalHaze' }, defs);
+		mk('stop', { offset: '0%', 'stop-color': '#c9b6ff', 'stop-opacity': '0.45' }, haze);
+		mk('stop', { offset: '60%', 'stop-color': '#7f6bd6', 'stop-opacity': '0.12' }, haze);
+		mk('stop', { offset: '100%', 'stop-color': '#7f6bd6', 'stop-opacity': '0' }, haze);
+		const resetGalaxy = (e: number) => {
+			galaxyG.replaceChildren();
+			// the galaxy is a flat spiral disc seen from an angle (like the Milky Way): squash it and tilt it;
+			// the spin happens inside the flattened disc, so it reads as a disc turning in 3D
+			const disc = mk('g', { transform: e === 1 ? 'translate(100 100) rotate(-24) scale(1 0.42) translate(-100 -100)' : '' }, galaxyG);
+			if (e === 1) mk('ellipse', { cx: '100', cy: '100', rx: '92', ry: '92', fill: 'url(#ankiGalHaze)', class: 'anki-gal-haze' }, disc);
+			galSpin = mk('g', {}, disc);
+			spin(galSpin, 100, 100, e === 1 ? 90 : 160, rng() * 360);
+			galCoreGlow = mk('circle', { cx: '100', cy: '100', r: '16', fill: 'url(#ankiGalCore)', class: 'anki-gal-coreglow' }, disc);
+			// the central bulge stays round (it is a ball, not part of the disc)
+			galCore = mk('circle', { cx: '100', cy: '100', r: '3.5', class: 'anki-gal-core' }, galaxyG);
+			armCount = [0, 0, 0];
+		};
+		// galaxy (epoch 1): each answer adds 3 stars along the spiral arms; a third arm opens at 50
+		const addGalaxyStars = (w: number, pop: boolean) => {
+			const arms = w >= 50 ? 3 : 2;
+			for (let n = 0; n < 4; n++) {
+				const arm = (w * 4 + n) % arms;
+				const c = armCount[arm]!++;
+				const th = (arm * 2 * Math.PI) / 3 + c * 0.13 + (rng() - 0.5) * 0.3;
+				const r = 9 + c * 0.78 + (rng() - 0.5) * 5;   // stays inside the panel even at 199
+				mk('circle', { cx: (100 + r * Math.cos(th)).toFixed(2), cy: (100 + r * Math.sin(th)).toFixed(2), r: (0.5 + rng() * 0.9).toFixed(2), fill: ARM_COLORS[arm] ?? '#ffffff', class: pop ? 'anki-gal-star anki-sol-pop' : 'anki-gal-star' }, galSpin);
+			}
+		};
+		// galaxy cluster (epoch 2+): each answer adds a small galaxy, spread on a golden-angle disc
+		const addClusterGalaxy = (w: number, pop: boolean) => {
+			const a = w * 2.39996;
+			const r = 16 + Math.sqrt((w + 1) / 99) * 74;
+			const x = 100 + r * Math.cos(a), y = 100 + r * Math.sin(a);
+			const g = mk('g', { transform: `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${(rng() * 180).toFixed(0)})` }, galSpin);
+			const body = mk('g', { class: pop ? 'anki-sol-pop' : '' }, g);
+			mk('ellipse', { rx: (2.4 + rng() * 2.2).toFixed(2), ry: (0.9 + rng() * 0.8).toFixed(2), fill: ARM_COLORS[w % 3] ?? '#ffffff', class: 'anki-gal-mini' }, body);
+			mk('circle', { r: '0.7', fill: '#ffffff' }, body);
+		};
+		const addEpochItem = (e: number, w: number, pop: boolean) => { if (e === 1) addGalaxyStars(w, pop); else addClusterGalaxy(w, pop); };
+		const paintCore = (w: number) => {
+			galCore.setAttribute('r', (3.5 + Math.min(4, w / 25)).toFixed(2));
+			galCoreGlow.setAttribute('r', (16 + Math.min(14, w / 7)).toFixed(2));
+		};
+		const renderEpoch = (e: number, w: number) => {
+			if (e === 0) {
+				galaxyG.style.display = 'none';
+				systemG.style.display = '';
+				clearAll();
+				for (let k = 0; k < w; k++) unlock(k, false);
+				applyMilestones(w, false);
+			} else {
+				systemG.style.display = 'none';
+				galaxyG.style.display = '';
+				galaxyG.classList.toggle('anki-gal-cluster', e >= 2);
+				resetGalaxy(e);
+				for (let k = 0; k < w; k++) addEpochItem(e, k, false);
+				paintCore(w);
+			}
+		};
+		const fullRender = (s: number) => renderEpoch(Math.floor(s / 100), s % 100);
+		// passing comets in the late solar stretch (67–99), they cross and vanish, so they add life without clutter
+		const comet = () => {
+			const y0 = 30 + Math.random() * 120;
+			const g = mk('g', { class: 'anki-comet' }, svg);
+			mk('line', { x1: '0', y1: '0', x2: '-20', y2: '3.4', class: 'anki-comet-tail' }, g);
+			mk('circle', { r: '1.9', class: 'anki-comet-head' }, g);
+			mk('animateTransform', { attributeName: 'transform', type: 'translate', from: `-24 ${y0.toFixed(1)}`, to: `224 ${(y0 - 42).toFixed(1)}`, dur: '2.6s', fill: 'freeze' }, g);
+			window.setTimeout(() => g.remove(), 2700);
+		};
+		const limit = () => this.config.timerLimit ?? this.settings.timerLimitSeconds;
+		const SAVE_IN_EPOCH = (_e: number): number[] => [];
+		const paintShield = () => {
+			const on = this.orbitShield;
+			shieldIco.classList.toggle('on', on);
+			shieldRing.style.display = on ? '' : 'none';
+			const frac = Math.min(1, this.timeStreak / SHIELD_AFTER);
+			shieldArc.style.display = on ? 'none' : '';
+			shieldArc.setAttribute('stroke-dasharray', `${frac.toFixed(3)} 1`);
+		};
+		const updateUI = (s: number) => {
+			const e = Math.floor(s / 100), w = s % 100;
+			pill.setText(String(this.timeStreak));
+			paintShield();
+			num.textContent = String(s);
+			ticks.forEach((t, i) => { t.classList.toggle('on', i < w); t.classList.toggle('save', SAVE_IN_EPOCH(e).includes(i + 1)); });
+			if (e === 0) paintSun(w);
+			if (s === 0) cap.setText(`answer a card under ${limit()}s to start your system`);
+			else if (e === 0) cap.setText(w >= 90 ? `zoom out at 100 · ${100 - w} to go` : `next: ${nextLabel(w)}`);
+			else cap.setText(`${e === 1 ? 'galaxy' : 'galaxy cluster'} · zoom out at ${(e + 1) * 100}${e === 1 && w < 50 ? ' · new arm at ' + (e * 100 + 50) : ''}`);
+		};
+
+		let busy = false;
+		const banner = (text: string) => {
+			const b = panel.createDiv({ cls: 'anki-sky-banner', text });
+			window.setTimeout(() => b.remove(), 1900);
+		};
+		const flare = () => {
+			const ring = mk('circle', { cx: '100', cy: '100', r: '12', class: 'anki-sol-flare' }, svg);
+			window.setTimeout(() => ring.remove(), 1300);
+		};
+		const zoomOut = (e: number) => {
+			busy = true;
+			const cur = e === 1 ? systemG : galaxyG;
+			cur.classList.add('anki-zoom-out');            // the whole scene shrinks into a single point…
+			banner(e === 1 ? 'Zoom out: galaxy!' : 'Zoom out: galaxy cluster!');
+			window.setTimeout(() => {
+				if (!panel.isConnected) return;
+				cur.classList.remove('anki-zoom-out');
+				renderEpoch(e, 0);                            // …which becomes the bright core of the next scale up
+				flare();
+				busy = false;
+				updateUI(this.orbitBase + lastS);
+			}, 1400);
+		};
+		const step = (s: number) => {
+			if (!this.orbitShield && this.timeStreak >= SHIELD_AFTER) {
+				this.orbitShield = true;
+				shieldG.classList.remove('anki-sol-shield-up');
+				void (shieldG as unknown as SVGGraphicsElement).getBBox();
+				shieldG.classList.add('anki-sol-shield-up');
+				banner('Shield restored');
+			}
+			const e = Math.floor(s / 100), w = s % 100;
+			const pl = panel.createDiv({ cls: 'anki-plus-one', text: '+1' });
+			window.setTimeout(() => pl.remove(), 950);
+			if (w === 0) { zoomOut(e); return; }
+			if (e === 0) {
+				unlock(w - 1, true);
+				sun.classList.remove('anki-sol-kick');
+				void (sun as unknown as SVGGraphicsElement).getBBox();
+				sun.classList.add('anki-sol-kick');
+				const st = SUN.find(x => x.at === w);
+				if (w === 50) { addWorldRing(true); flare(); banner('White star · ringed world!'); }
+				else if (w === 75) { buildBelt(true); flare(); banner('Blue giant · asteroid belt!'); }
+				else if (w === 90) { addMoon(true); flare(); banner('A moon appears!'); }
+				else if (st && st.name && w < 100) { flare(); banner(st.name); }
+				else if (w === 6) { flare(); banner('Full system!'); }
+				else if (w === 24) { flare(); banner('Every orbit full!'); }
+				if (w >= 67) comet();
+			} else {
+				addEpochItem(e, w - 1, true);
+				paintCore(w);
+				galCore.classList.remove('anki-sol-kick');
+				void (galCore as unknown as SVGGraphicsElement).getBBox();
+				galCore.classList.add('anki-sol-kick');
+				if (e === 1 && w === 50) { flare(); banner('New spiral arm!'); }
+				else if (w % 25 === 0) flare();
+			}
+		};
+		// supernova: the shield gives way in a blinding flash, shockwaves and flying debris
+		const novaGrad = mk('radialGradient', { id: 'ankiNovaGrad' }, defs);
+		mk('stop', { offset: '0%', 'stop-color': '#ffffff' }, novaGrad);
+		mk('stop', { offset: '30%', 'stop-color': '#fff3c4' }, novaGrad);
+		mk('stop', { offset: '60%', 'stop-color': '#ff9a3c', 'stop-opacity': '0.8' }, novaGrad);
+		mk('stop', { offset: '100%', 'stop-color': '#ff4f8b', 'stop-opacity': '0' }, novaGrad);
+		const supernova = () => {
+			const g = mk('g', { class: 'anki-nova' }, svg);
+			mk('circle', { cx: '100', cy: '100', r: '12', fill: 'url(#ankiNovaGrad)', class: 'anki-nova-flash' }, g);
+			for (let k = 0; k < 3; k++) mk('circle', { cx: '100', cy: '100', r: '8', class: 'anki-nova-ring', style: `animation-delay:${(k * 0.16).toFixed(2)}s` }, g);
+			const DEBRIS = ['#ffffff', '#fff3c4', '#ffb35c', '#ff6fa8', '#8fdcff'];
+			for (let i = 0; i < 36; i++) {
+				const a = (i / 36) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+				const d = 60 + Math.random() * 70;
+				const bit = mk('circle', { cx: '100', cy: '100', r: (0.8 + Math.random() * 1.6).toFixed(2), fill: DEBRIS[i % DEBRIS.length] ?? '#ffffff', class: 'anki-nova-bit' }, g);
+				bit.style.setProperty('--dx', `${(Math.cos(a) * d).toFixed(1)}px`);
+				bit.style.setProperty('--dy', `${(Math.sin(a) * d).toFixed(1)}px`);
+				bit.style.animationDuration = `${(1 + Math.random() * 0.6).toFixed(2)}s`;
+			}
+			panel.classList.add('anki-nova-shake');
+			window.setTimeout(() => panel.classList.remove('anki-nova-shake'), 700);
+			window.setTimeout(() => g.remove(), 1900);
+		};
+		const breakAll = (lostFrom: number) => {
+			busy = true;
+			const hadShield = this.orbitShield;
+			const keep = hadShield ? Math.floor(lostFrom / 2) : 0;
+			this.orbitBase = keep;
+			this.orbitShield = false;
+			if (hadShield) {
+				supernova();
+				(lostFrom >= 100 ? galaxyG : systemG).classList.add('anki-nova-hit');
+				window.setTimeout(() => { systemG.classList.remove('anki-nova-hit'); galaxyG.classList.remove('anki-nova-hit'); }, 1500);
+				shieldG.classList.add('anki-sol-shield-shatter');
+				window.setTimeout(() => shieldG.classList.remove('anki-sol-shield-shatter'), 900);
+			}
+			panel.classList.add('anki-orbit-break');
+			(Math.floor(keep / 100) === Math.floor(lostFrom / 100) && keep > 0 ? null : (lostFrom >= 100 ? galaxyG : systemG))?.classList.add('anki-sol-scatter');
+			window.setTimeout(() => {
+				panel.classList.remove('anki-orbit-break');
+				systemG.classList.remove('anki-sol-scatter');
+				galaxyG.classList.remove('anki-sol-scatter');
+				fullRender(keep);
+				banner(hadShield ? (keep > 0 ? `Shield took the hit · kept ${keep}` : 'Shield took the hit') : 'System lost');
+				busy = false;
+				updateUI(this.orbitBase + lastS);
+			}, hadShield ? 1600 : 900);
+		};
+
+		let lastS = -1;
+		const warnAt = () => this.config.timerWarning ?? this.settings.timerWarningSeconds;
+		const paint = () => {
+			if (!panel.isConnected) return;
+			// danger: once the card passes the warning time, the system dims, wobbles and flickers
+			panel.classList.toggle('anki-sol-danger', !this.isTimerPaused && this.timeStreak + this.orbitBase > 0 && this.getCardElapsedSec() >= warnAt());
+			if (busy) return;
+			const s = this.timeStreak;
+			if (s === lastS) return;
+			const prev = lastS;
+			lastS = s;
+			const v = this.orbitBase + s;   // what the system shows: last save point + the current streak
+			if (prev >= 0 && s === prev + 1) step(v);
+			else if (prev > 0 && s === 0) { breakAll(this.orbitBase + prev); return; }
+			else fullRender(v);
+			updateUI(v);
+		};
+		paint();
+		this.orbitPanel = panel;
+		const timer = window.setInterval(paint, 200);
+		this.orbitStop = () => window.clearInterval(timer);
+	}
+
+	/** Timer mode (third mode): just the streak number in the middle and a ring that ticks down the card's time limit. */
+	private openTimer() {
+		const { panel, pill } = this.makeOrbitPanel('anki-sky-overlay anki-tmr-overlay', 'timer');
+		pill.style.display = 'none';   // the number lives in the middle of the ring
+		const svgNS = 'http://www.w3.org/2000/svg';
+		const mk = (tag: string, attrs: Record<string, string>, parent: Element): SVGElement => {
+			const el = document.createElementNS(svgNS, tag) as SVGElement;
+			for (const k of Object.keys(attrs)) el.setAttribute(k, attrs[k] ?? '');
+			parent.appendChild(el);
+			return el;
+		};
+		const svg = mk('svg', { viewBox: '0 0 200 200', class: 'anki-sky-svg anki-tmr-svg' }, panel);
+		mk('circle', { cx: '100', cy: '100', r: '78', class: 'anki-tmr-track' }, svg);
+		const ring = mk('circle', { cx: '100', cy: '100', r: '78', pathLength: '1', transform: 'rotate(-90 100 100)', class: 'anki-tmr-ring' }, svg);
+		const num = mk('text', { x: '100', y: '112', 'text-anchor': 'middle', class: 'anki-tmr-num' }, svg);
+		const sub = mk('text', { x: '100', y: '138', 'text-anchor': 'middle', class: 'anki-tmr-sub' }, svg);
+
+		const limit = () => this.config.timerLimit ?? this.settings.timerLimitSeconds;
+		const warnAt = () => this.config.timerWarning ?? this.settings.timerWarningSeconds;
+		const kick = (el: Element, cls: string) => { el.classList.remove(cls); void (el as unknown as SVGGraphicsElement).getBBox(); el.classList.add(cls); };
+
+		let lastS = -1;
+		const paint = () => {
+			if (!panel.isConnected) return;
+			const s = this.timeStreak;
+			if (s !== lastS) {
+				const prev = lastS;
+				lastS = s;
+				num.textContent = String(s);
+				if (prev >= 0 && s === prev + 1) { kick(num, 'anki-tmr-pop'); kick(ring, 'anki-tmr-refill'); }
+				else if (prev > 0 && s === 0) { kick(panel, 'anki-orbit-break'); kick(num, 'anki-tmr-lost'); }
+			}
+			const el = this.getCardElapsedSec();
+			const lim = limit();
+			const left = Math.max(0, lim - el);
+			ring.setAttribute('stroke-dasharray', `${(left / lim).toFixed(4)} 1`);
+			const paused = this.isTimerPaused;
+			panel.classList.toggle('anki-tmr-warn', !paused && el >= warnAt() && el < lim);
+			panel.classList.toggle('anki-tmr-over', !paused && el >= lim);
+			panel.classList.toggle('anki-tmr-paused', paused);
+			sub.textContent = paused ? 'paused' : el >= lim ? 'over the limit' : `${left.toFixed(1)}s`;
+		};
+		paint();
+		this.orbitPanel = panel;
+		const timer = window.setInterval(paint, 100);
+		this.orbitStop = () => window.clearInterval(timer);
+	}
+
+	private closeOrbit() {
+		this.orbitStop?.();
+		this.orbitStop = null;
+		this.orbitPanel?.remove();
+		this.orbitPanel = null;
 	}
 
 	private toggleTimerPause(timerPill: HTMLElement, clockEl: HTMLElement, timerTextEl: HTMLElement, streakEl: HTMLElement) {
@@ -1376,6 +2257,7 @@ export class DeckPlayer {
 		this.closeActiveLinksDropdown();
 		this.stopLiveSyncWatcher();
 		this.stopCardTimer();
+		this.stopPomodoroWatcher();
 		this.isTimerPaused = false;
 		this.timerPausedElapsedMs = 0;
 		this.stopGamepadLoop();
@@ -2837,6 +3719,7 @@ export class DeckPlayer {
 				};
 
 				this.startCardTimer(timerPill, clockEl, timerTextEl, streakEl);
+
 			}
 
 			const shouldShowLinks = this.config.links ?? this.settings.enableCardLinks;
@@ -3781,6 +4664,7 @@ ${normalizedCss}
 		if (this.isAnkiFullscreen) {
 			this.renderAnkiFullscreenFooter(card);
 		} else {
+			this.stopPomodoroWatcher();
 			const footer = this.container.createDiv({ cls: 'anki-embed-footer' });
 			this.footerEl = footer;
 
@@ -4012,6 +4896,7 @@ ${normalizedCss}
 			new Notice('Entered Anki fullscreen mode (f11 or esc to exit)');
 		} else {
 			this.closeFullscreenSideNote();
+			this.closeOrbit();
 			this.container.removeClass('is-anki-fullscreen');
 			if (!this.isFullView) {
 				this.container.removeClass('is-full-view');
@@ -4254,6 +5139,8 @@ ${normalizedCss}
 		// Right column
 		const rightCol = footer.createDiv({ cls: 'anki-fs-footer-right' });
 
+		this.renderTaskNotesPomodoroPill(rightCol);
+
 		const shouldShowTimer = this.config.timer ?? this.settings.enableCardTimer;
 		if (shouldShowTimer) {
 			const warningSec = this.config.timerWarning ?? this.settings.timerWarningSeconds;
@@ -4284,6 +5171,11 @@ ${normalizedCss}
 
 			this.startCardTimer(timerPill, clockEl, timerTextEl, streakEl);
 		}
+
+		// streak orbit: sits right after the timer in the bottom bar
+		const orbitBtn = rightCol.createEl('button', { cls: 'anki-fs-pill-btn anki-fs-orbit-btn', attr: { type: 'button', 'aria-label': 'Streak orbit', title: 'Streak orbit (drag it anywhere)' } });
+		setIcon(orbitBtn, 'atom');
+		orbitBtn.onclick = (ev) => { ev.stopPropagation(); this.toggleOrbit(); };
 
 		const moreBtn = rightCol.createEl('button', {
 			cls: 'anki-fs-pill-btn',

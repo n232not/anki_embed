@@ -906,6 +906,22 @@
 	opacity: 0.88;
 }
 
+/* TaskNotes pomodoro mirror in the fullscreen footer (mode + remaining time) */
+.anki-fs-pomodoro-pill .anki-timer-clock {
+	font-size: 0.95em;
+}
+
+.anki-fs-pomodoro-pill .anki-pomodoro-time {
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.02em;
+}
+
+.anki-fs-pomodoro-pill .anki-pomodoro-mode {
+	font-weight: 500;
+	opacity: 0.7;
+	font-size: 0.92em;
+}
+
 /* Paused state */
 .anki-embed-timer-pill.is-paused {
 	color: var(--text-muted);
@@ -3298,3 +3314,367 @@ body:has(.anki-embed-container.is-anki-fullscreen) .suggestion-container {
 	color: var(--text-normal);
 	background: var(--background-modifier-hover);
 }
+
+/* ── Streak overlay (full-screen review): Clash-style elixir meter, draggable ── */
+.anki-orbit-overlay { position: absolute; z-index: 50; width: 236px; display: flex; flex-direction: column; background: linear-gradient(180deg, #2b1747 0%, #1a0f2e 100%); border: 2px solid #5b2d8a; border-radius: 18px; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12); user-select: none; overflow: hidden; }
+.anki-orbit-head { display: flex; align-items: center; gap: 6px; padding: 7px 12px; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #e9d5ff; background: rgba(0, 0, 0, 0.25); cursor: grab; touch-action: none; }
+.anki-orbit-head:active { cursor: grabbing; }
+.anki-orbit-title { flex: 1; }
+.anki-orbit-grip { opacity: 0.45; }
+.anki-orbit-close { cursor: pointer; font-size: 0.95rem; line-height: 1; padding: 0 2px; opacity: 0.6; }
+.anki-orbit-close:hover { opacity: 1; color: #f0abfc; }
+.anki-elx-body { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 12px 12px; }
+.anki-elx-level { align-self: flex-end; font-size: 0.66rem; font-weight: 800; letter-spacing: 0.1em; color: #fde68a; background: rgba(253, 230, 138, 0.12); border: 1px solid rgba(253, 230, 138, 0.35); border-radius: 999px; padding: 1px 8px; }
+.anki-elx-count { font-size: 2.1rem; font-weight: 800; color: #fff; line-height: 1; text-align: center; text-shadow: 0 0 14px rgba(192, 132, 252, 0.8), 0 2px 0 #4c1d95; font-variant-numeric: tabular-nums; }
+.anki-elx-bar { display: flex; gap: 4px; padding: 5px; background: #120a20; border-radius: 12px; box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(192, 132, 252, 0.25); }
+.anki-elx-seg { position: relative; flex: 1; height: 22px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); overflow: hidden; }
+.anki-elx-seg.on { background: linear-gradient(180deg, #f0abfc 0%, #c026d3 55%, #86198f 100%); box-shadow: 0 0 10px rgba(232, 121, 249, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.55); }
+.anki-elx-seg.on::after { content: ''; position: absolute; left: 10%; right: 10%; top: 3px; height: 35%; border-radius: 4px; background: rgba(255, 255, 255, 0.45); }
+.anki-elx-seg.charging { background: rgba(232, 121, 249, 0.22); animation: elxCharge 1.1s ease-in-out infinite; }
+.anki-elx-seg.charging::before { content: ''; position: absolute; left: 30%; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: #f5d0fe; animation: elxBubble 1.1s ease-in infinite; }
+.anki-elx-bar.full { box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.6), 0 0 0 2px #fde68a, 0 0 18px rgba(253, 230, 138, 0.55); animation: elxFull 1.4s ease-in-out infinite; }
+.anki-elx-cap { font-size: 0.72rem; font-weight: 600; color: #d8b4fe; text-align: center; letter-spacing: 0.02em; }
+@keyframes elxCharge { 0%, 100% { background: rgba(232, 121, 249, 0.18); } 50% { background: rgba(232, 121, 249, 0.42); } }
+@keyframes elxBubble { 0% { transform: translateY(0); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(-16px); opacity: 0; } }
+@keyframes elxFull { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.25); } }
+
+/* streak orbit toggle in the full-screen bottom bar, next to the timer */
+.anki-embed-container.is-anki-fullscreen .anki-fs-orbit-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 7px; line-height: 0; }
+.anki-embed-container.is-anki-fullscreen .anki-fs-orbit-btn svg { width: 14px; height: 14px; }
+
+/* ── Streak mandala (full-screen overlay): petals bloom one per card, the whole bloom slowly turns ── */
+.anki-mandala-svg { width: 100%; height: auto; display: block; }
+.anki-mandala-bg { fill: #120b1e; }
+.anki-mandala-guide { stroke: rgba(216, 180, 254, 0.14); stroke-width: 0.6; stroke-dasharray: 2 4; }
+.anki-mandala-spin { transform-box: view-box; transform-origin: 100px 100px; animation: mandalaSpin 90s linear infinite; }
+.anki-mandala-full .anki-mandala-spin { animation-duration: 40s; }
+.anki-mandala-halo { fill: #a855f7; opacity: 0.2; }
+.anki-mandala-num { font-size: 12px; font-weight: 700; fill: #fff; font-variant-numeric: tabular-nums; }
+.anki-mandala-new .anki-mandala-shape { animation: mandalaBloom 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.anki-mandala-full .anki-mandala-shape { filter: brightness(1.2); }
+.anki-orb-cap { font-size: 0.72rem; font-weight: 600; color: #d8b4fe; text-align: center; letter-spacing: 0.02em; padding: 0 12px 10px; }
+@keyframes mandalaSpin { to { transform: rotate(360deg); } }
+@keyframes mandalaBloom { from { opacity: 0; transform: scale(0.2); } to { opacity: 0.85; transform: scale(1); } }
+
+/* ── Streak feedback: per-card burst, milestone flare, break shake ── */
+.anki-spark { fill: #f5d0fe; animation: ankiSparkFly 0.8s ease-out forwards; }
+.anki-spark-big { fill: #fde68a; animation-duration: 1.2s; }
+@keyframes ankiSparkFly { from { transform: translate(0, 0); opacity: 1; } to { transform: translate(var(--dx), var(--dy)); opacity: 0; } }
+.anki-plus-one { position: absolute; right: 16px; top: 36px; font-size: 0.85rem; font-weight: 800; color: #f5d0fe; text-shadow: 0 0 8px #c026d3; pointer-events: none; animation: ankiPlusOne 0.95s ease-out forwards; }
+@keyframes ankiPlusOne { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-26px); } }
+.anki-flare-ring { fill: none; stroke: #f0abfc; stroke-width: 3; transform-box: fill-box; transform-origin: center; animation: ankiFlareRing 1.2s ease-out forwards; }
+@keyframes ankiFlareRing { from { transform: scale(1); opacity: 0.9; } to { transform: scale(12); opacity: 0; } }
+.anki-mandala-flare .anki-mandala-shape { animation: ankiMandalaFlash 0.9s ease-out; }
+@keyframes ankiMandalaFlash { 0% { filter: brightness(2.2); } 100% { filter: brightness(1); } }
+.anki-orbit-break { animation: ankiBreakShake 0.6s ease-in-out; }
+.anki-orbit-break .anki-mandala-svg { filter: grayscale(0.8) brightness(0.6); transition: filter 0.3s; }
+@keyframes ankiBreakShake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+
+/* ── Petals at rest: a slow gloss sweep, a breathing glow, and twinkling sparkles ── */
+.anki-mandala-shape { animation: ankiPetalBreathe 3.2s ease-in-out infinite; filter: drop-shadow(0 0 3px rgba(232, 121, 249, 0.35)); }
+@keyframes ankiPetalBreathe { 0%, 100% { filter: brightness(1) drop-shadow(0 0 2px rgba(232, 121, 249, 0.3)); } 50% { filter: brightness(1.18) drop-shadow(0 0 6px rgba(240, 171, 252, 0.6)); } }
+.anki-petal-gloss { opacity: 0.5; animation: ankiPetalGloss 3.2s ease-in-out infinite; }
+@keyframes ankiPetalGloss { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.75; } }
+.anki-petal-star { fill: #fef9c3; filter: drop-shadow(0 0 3px #fde68a); animation: ankiTwinkle 2.4s ease-in-out infinite; }
+@keyframes ankiTwinkle { 0%, 100% { opacity: 0.15; transform: scale(0.6); } 50% { opacity: 1; transform: scale(1.15); } }
+.anki-mandala-svg .anki-mandala-new .anki-mandala-shape { animation: ankiMandalaBloom 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes ankiMandalaBloom { from { opacity: 0; transform: scale(0.2); } to { opacity: 0.95; transform: scale(1); } }
+
+/* ══ Azulejo look for the streak panel: cream tile field, cobalt frame, gold and turquoise accents ══ */
+.anki-orbit-overlay { width: 236px; background: #f4ecdc; border: 2px solid #1f4e9c; border-radius: 14px; box-shadow: 0 0 0 4px #f4ecdc, 0 0 0 5.5px #0f2a52, 0 14px 30px rgba(15, 42, 82, 0.35); font-family: Georgia, 'Times New Roman', serif; }
+.anki-orbit-head { background: #1f4e9c; color: #f4ecdc; padding: 7px 12px; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.18em; border-bottom: 3px double #d9a441; }
+.anki-orbit-head .anki-orbit-grip { color: #d9a441; opacity: 0.9; }
+.anki-orbit-close { color: #f4ecdc; opacity: 0.75; }
+.anki-orbit-close:hover { color: #d9a441; opacity: 1; }
+.anki-mandala-svg { border-top: 1px solid #0f2a52; border-bottom: 1px solid #0f2a52; }
+.anki-mandala-bg { fill: url(#ankiAzTile); }
+.anki-mandala-guide { stroke: #0f2a52; stroke-width: 0.8; opacity: 0.35; stroke-dasharray: 3 3; }
+.anki-mandala-halo { fill: #d9a441; opacity: 0.25; }
+.anki-mandala-num { font-size: 12px; font-weight: 700; fill: #0f2a52; font-family: Georgia, serif; }
+.anki-orb-cap { color: #0f2a52; font-size: 0.7rem; font-style: italic; letter-spacing: 0.02em; padding: 8px 12px 10px; background: #f4ecdc; border-top: 1px solid rgba(31, 78, 156, 0.35); }
+.anki-spark { fill: #d9a441; }
+.anki-spark-big { fill: #f2cf7a; }
+.anki-petal-star { fill: #d9a441; filter: drop-shadow(0 0 2px #fff7e0); }
+.anki-flare-ring { stroke: #d9a441; }
+.anki-plus-one { color: #1f4e9c; text-shadow: 0 0 6px #f4ecdc, 0 0 2px #f4ecdc; font-family: Georgia, serif; }
+.anki-petal-gloss { fill: #fffaf0; }
+.anki-mandala-shape { filter: drop-shadow(0 0 2px rgba(31, 78, 156, 0.25)); }
+@keyframes ankiPetalBreathe { 0%, 100% { filter: brightness(1) drop-shadow(0 0 1px rgba(15, 42, 82, 0.25)); } 50% { filter: brightness(1.1) drop-shadow(0 0 4px rgba(217, 164, 65, 0.55)); } }
+
+/* ══ Midnight glass look for the streak panel: deep indigo glass, soft light, quiet type, no outlines ══ */
+.anki-orbit-overlay { width: 232px; background: linear-gradient(165deg, rgba(30, 34, 66, 0.94), rgba(10, 12, 26, 0.97)); border: 1px solid rgba(201, 184, 255, 0.14); border-radius: 20px; box-shadow: 0 18px 40px rgba(4, 6, 18, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06); font-family: inherit; backdrop-filter: blur(12px); }
+.anki-orbit-head { background: transparent; color: rgba(230, 234, 255, 0.5); font-size: 0.62rem; font-weight: 500; letter-spacing: 0.22em; padding: 10px 14px 4px; border-bottom: none; }
+.anki-orbit-head .anki-orbit-grip { color: rgba(201, 184, 255, 0.5); opacity: 1; }
+.anki-orbit-close { color: rgba(230, 234, 255, 0.5); opacity: 1; }
+.anki-orbit-close:hover { color: #f3d9a4; }
+.anki-mandala-svg { border: none; }
+.anki-mandala-bg { fill: #0c1124; }
+.anki-mandala-guide { stroke: rgba(201, 184, 255, 0.12); stroke-width: 0.6; stroke-dasharray: none; opacity: 1; }
+.anki-mandala-halo { fill: #8b7cf6; opacity: 0.22; }
+.anki-mandala-num { font-size: 12px; font-weight: 300; fill: #ffffff; font-family: inherit; }
+.anki-orb-cap { color: rgba(230, 234, 255, 0.55); font-size: 0.68rem; font-style: normal; font-weight: 400; letter-spacing: 0.04em; padding: 2px 14px 12px; background: transparent; border-top: none; }
+.anki-spark, .anki-spark-big { fill: #f3d9a4; }
+.anki-petal-star { fill: #f3d9a4; filter: drop-shadow(0 0 3px rgba(243, 217, 164, 0.8)); }
+.anki-flare-ring { stroke: #c9b8ff; }
+.anki-plus-one { color: #c9b8ff; text-shadow: none; font-family: inherit; font-weight: 600; }
+.anki-petal-gloss { fill: #ffffff; }
+.anki-mandala-shape { filter: none; }
+@keyframes ankiPetalBreathe { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.12) drop-shadow(0 0 4px rgba(201, 184, 255, 0.35)); } }
+
+/* ══ Traditional mandala look: warm paper panel, hand-painted palette, gold rings and white dotted outlines ══ */
+.anki-orbit-overlay { width: 240px; background: #f7f2e6; border: 1px solid #c9b98f; border-radius: 18px; box-shadow: 0 14px 34px rgba(60, 46, 20, 0.22), inset 0 0 0 4px #f7f2e6, inset 0 0 0 5px rgba(201, 185, 143, 0.5); font-family: Georgia, 'Times New Roman', serif; backdrop-filter: none; }
+.anki-orbit-head { background: transparent; color: #6b6252; font-size: 0.62rem; font-weight: 600; letter-spacing: 0.22em; padding: 10px 14px 2px; border-bottom: none; }
+.anki-orbit-head .anki-orbit-grip { color: #c9b98f; opacity: 1; }
+.anki-orbit-close { color: #6b6252; opacity: 0.7; }
+.anki-orbit-close:hover { color: #b5762f; opacity: 1; }
+.anki-mandala-svg { border: none; padding: 0 8px; }
+.anki-mandala-bg { fill: #f7f2e6; }
+.anki-mandala-halo { fill: #d4a64a; opacity: 0.14; }
+.anki-mandala-num { font-size: 10px; font-weight: 700; fill: #2b2a26; font-family: Georgia, serif; }
+.anki-orb-cap { color: #6b6252; font-size: 0.68rem; font-style: italic; letter-spacing: 0.02em; padding: 0 14px 12px; background: transparent; border-top: none; }
+.anki-spark, .anki-spark-big { fill: #d4a64a; }
+.anki-petal-star { fill: #d4a64a; filter: none; }
+.anki-flare-ring { stroke: #d4a64a; }
+.anki-plus-one { color: #6b4a1e; text-shadow: none; font-family: Georgia, serif; font-weight: 700; }
+.anki-petal-gloss { fill: #ffffff; }
+.anki-mandala-shape { filter: none; }
+.anki-mandala-dots { opacity: 0.9; }
+.anki-mandala-spin { animation-duration: 120s; }
+.anki-mandala-full .anki-mandala-spin { animation-duration: 60s; }
+@keyframes ankiPetalBreathe { 0%, 100% { filter: none; } 50% { filter: brightness(1.05); } }
+
+/* ── Streak rose (full-screen overlay): one Maurer stroke per card ── */
+.anki-rose-path { transition: opacity 0.4s ease; }
+.anki-mandala-full .anki-rose-path { opacity: 1; }
+.anki-rose-dot { animation: ankiRoseDot 1.6s ease-in-out infinite; }
+@keyframes ankiRoseDot { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
+.anki-rose-nucleus { filter: drop-shadow(0 0 3px rgba(212, 166, 74, 0.45)); }
+
+/* ── Midnight colour scheme for the rose panel (replaces the cream tones) ── */
+.anki-orbit-overlay { background: linear-gradient(165deg, #1c2446 0%, #0c1024 100%); border: 1px solid rgba(143, 163, 255, 0.22); box-shadow: 0 14px 34px rgba(3, 5, 16, 0.55); }
+.anki-orbit-head { color: #8f9cc8; }
+.anki-orbit-head .anki-orbit-grip { color: #8fa3ff; }
+.anki-orbit-close { color: #8f9cc8; }
+.anki-orbit-close:hover { color: #ffd98a; }
+.anki-mandala-svg { border: none; }
+.anki-mandala-bg { fill: #0f1426; }
+.anki-mandala-num { fill: #f2f5ff; font-weight: 600; }
+.anki-orb-cap { color: #8f9cc8; font-style: normal; background: transparent; border-top: none; }
+.anki-plus-one { color: #ffd98a; }
+.anki-flare-ring, .anki-spark, .anki-spark-big { stroke: #ffd98a; fill: #ffd98a; }
+
+/* ── Rose panel typography and line weights: quiet Swiss-style sans, hairline strokes, one clear accent ── */
+.anki-orbit-overlay, .anki-orbit-overlay * { font-family: -apple-system, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif; }
+.anki-orbit-head { font-size: 0.6rem; font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; }
+.anki-orb-cap { font-size: 0.66rem; font-weight: 400; letter-spacing: 0.02em; text-transform: none; }
+.anki-mandala-num { font-family: -apple-system, 'SF Pro Display', system-ui, sans-serif; font-size: 13px; font-weight: 300; fill: #f2f5ff; }
+.anki-rose-path { stroke-width: 0.5 !important; opacity: 0.85; }
+.anki-rose-head { stroke-width: 1.1 !important; }
+.anki-rose-nucleus { stroke-width: 0.5 !important; }
+.anki-plus-one { font-family: -apple-system, system-ui, sans-serif; font-weight: 500; letter-spacing: 0.02em; }
+
+/* ── Rose animations: layered echoes turn in opposite directions, the guide ring drifts, the core breathes ── */
+.anki-rose-echo { transform-box: view-box; transform-origin: 100px 100px; }
+.anki-rose-echo-a { animation: roseEchoA 70s linear infinite; }
+.anki-rose-echo-b { animation: roseEchoB 45s linear infinite; }
+@keyframes roseEchoA { to { transform: rotate(360deg); } }
+@keyframes roseEchoB { to { transform: rotate(-360deg); } }
+.anki-orb-guide { animation: roseGuide 30s linear infinite; stroke-dasharray: 1 3; }
+@keyframes roseGuide { to { stroke-dashoffset: -40; } }
+.anki-rose-nucleus { transform-box: fill-box; transform-origin: center; animation: roseCore 3.6s ease-in-out infinite; }
+@keyframes roseCore { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+.anki-rose-head { animation: roseHead 1.8s ease-in-out infinite; }
+@keyframes roseHead { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+.anki-mandala-full .anki-rose-echo-a { animation-duration: 30s; }
+
+/* ── Stronger but calm motion: light flows along the figure, each new step rings out, the whole figure breathes ── */
+.anki-rose-flow { stroke: rgba(255, 255, 255, 0.7); stroke-width: 0.6; stroke-linecap: round; stroke-dasharray: 1.2 26; animation: roseFlow 3.6s linear infinite; opacity: 0.9; }
+@keyframes roseFlow { to { stroke-dashoffset: -27.2; } }
+.anki-rose-body { transform-box: view-box; transform-origin: 100px 100px; animation: roseBreath 6.5s ease-in-out infinite; }
+@keyframes roseBreath { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.025); } }
+.anki-rose-ping { fill: none; stroke: #ffd98a; stroke-width: 0.6; transform-box: fill-box; transform-origin: center; animation: rosePing 1.1s cubic-bezier(0.2, 0.7, 0.3, 1) forwards; }
+@keyframes rosePing { from { transform: scale(1); opacity: 0.9; } to { transform: scale(7); opacity: 0; } }
+
+/* ── Each answer draws a whole new figure in, stroke by stroke ── */
+.anki-rose-layer-in { stroke-dasharray: 1; stroke-dashoffset: 1; animation: roseDraw 1.5s cubic-bezier(0.3, 0.6, 0.2, 1) forwards; }
+@keyframes roseDraw { to { stroke-dashoffset: 0; } }
+
+/* ══ Streak constellations. Style: Duolingo-style "juicy" game UI on a night sky —
+   chunky rounded type, 3D pill buttons, a bouncy green progress bar, gold stars that pop with overshoot. ══ */
+.anki-sky-overlay, .anki-sky-overlay * { font-family: 'Nunito', 'Varela Round', 'SF Pro Rounded', ui-rounded, system-ui, sans-serif; }
+.anki-sky-overlay { width: 250px; background: linear-gradient(180deg, #262d78 0%, #151a4d 100%); border: 2px solid #343fa0; border-bottom-width: 5px; border-bottom-color: #0b0e33; border-radius: 22px; box-shadow: 0 16px 34px rgba(5, 6, 25, 0.5); backdrop-filter: none; overflow: hidden; }
+.anki-sky-overlay .anki-orbit-head { background: transparent; border: none; color: #aab3ff; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; padding: 10px 12px 8px; gap: 8px; }
+.anki-sky-overlay .anki-orbit-grip { color: #6f7ad6; }
+.anki-sky-overlay .anki-orbit-close { color: #aab3ff; font-size: 1.1rem; }
+.anki-sky-overlay .anki-orbit-close:hover { color: #ffd84d; }
+.anki-sky-pill { background: #ffd84d; color: #4a3500; font-weight: 900; font-size: 0.78rem; letter-spacing: 0; padding: 1px 10px; border-radius: 999px; box-shadow: 0 3px 0 #c9a300; min-width: 18px; text-align: center; }
+.anki-sky-svg { display: block; width: calc(100% - 16px); height: auto; margin: 0 8px; border-radius: 16px; }
+.anki-sky-bar-wrap { padding: 10px 14px 4px; }
+.anki-sky-bar-label { color: #e4e7ff; font-weight: 800; font-size: 0.74rem; margin-bottom: 6px; }
+.anki-sky-bar { height: 12px; background: #0b0e33; border-radius: 999px; overflow: hidden; box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.5); }
+.anki-sky-bar-fill { position: relative; height: 100%; width: 0; background: linear-gradient(180deg, #8ee23a 0%, #58cc02 100%); border-radius: 999px; transition: width 0.55s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.anki-sky-bar-fill::after { content: ''; position: absolute; left: 6px; right: 6px; top: 3px; height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.45); }
+.anki-sky-overlay .anki-orb-cap { color: #9aa3e6; font-weight: 700; font-size: 0.68rem; font-style: normal; padding: 6px 14px 12px; background: transparent; border: none; text-align: left; }
+
+/* sky: twinkling field, drifting nebula, shooting stars */
+.anki-sky-twinkle { fill: #ffffff; animation: skyTwinkle 4s ease-in-out infinite; }
+@keyframes skyTwinkle { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.85; } }
+.anki-sky-neb { transform-box: fill-box; transform-origin: center; }
+.anki-sky-neb-a { animation: skyNebA 22s ease-in-out infinite; }
+.anki-sky-neb-b { animation: skyNebB 28s ease-in-out infinite; }
+@keyframes skyNebA { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(18px, 10px) scale(1.12); } }
+@keyframes skyNebB { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-16px, -12px) scale(1.1); } }
+.anki-sky-shoot { fill: none; stroke: #ffffff; stroke-width: 1; stroke-linecap: round; stroke-dasharray: 0.3 1.3; stroke-dashoffset: 0.3; animation: skyShoot 1.1s ease-out forwards; }
+@keyframes skyShoot { from { stroke-dashoffset: 0.3; opacity: 1; } to { stroke-dashoffset: -1; opacity: 0; } }
+
+/* constellation being built */
+.anki-sky-active { transform-box: view-box; transform-origin: 100px 96px; }
+.anki-sky-line { fill: none; stroke: #8fdcff; stroke-width: 1.4; stroke-linecap: round; opacity: 0.85; filter: drop-shadow(0 0 2px rgba(143, 220, 255, 0.8)); }
+.anki-sky-line-in { stroke-dasharray: 1; stroke-dashoffset: 1; animation: skyLineIn 0.7s 0.15s cubic-bezier(0.3, 0.7, 0.2, 1) forwards; }
+@keyframes skyLineIn { to { stroke-dashoffset: 0; } }
+.anki-sky-star { transform-box: fill-box; transform-origin: center; animation: skyStarPulse 3.2s ease-in-out infinite; }
+.anki-sky-pop { animation: skyStarPop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both, skyStarPulse 3.2s 0.6s ease-in-out infinite; }
+@keyframes skyStarPop { 0% { transform: scale(0) rotate(-45deg); opacity: 0; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+@keyframes skyStarPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.14); } }
+.anki-sky-star-glow { fill: #ffd84d; opacity: 0.3; filter: blur(2px); }
+.anki-sky-star-shape { fill: #ffd84d; }
+.anki-sky-star-core { fill: #fffdf0; }
+.anki-sky-complete .anki-sky-line { stroke: #ffe68a; filter: drop-shadow(0 0 4px rgba(255, 216, 77, 0.9)); transition: stroke 0.3s; }
+.anki-sky-complete .anki-sky-star-glow { opacity: 0.6; }
+
+/* where the next star will appear */
+.anki-sky-ghost { fill: none; stroke: #ffd84d; stroke-width: 1; stroke-dasharray: 2 2; transform-box: fill-box; transform-origin: center; animation: skyGhost 1.8s ease-in-out infinite; }
+@keyframes skyGhost { 0%, 100% { transform: scale(0.85) rotate(0); opacity: 0.35; } 50% { transform: scale(1.15) rotate(45deg); opacity: 0.9; } }
+
+/* finished constellations resting in the sky */
+.anki-sky-mini { animation: skyMini 5s ease-in-out infinite; }
+@keyframes skyMini { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.9; } }
+.anki-sky-mini-line { stroke: #8fdcff; stroke-width: 0.5; opacity: 0.7; }
+.anki-sky-mini-star { fill: #ffe68a; }
+.anki-sky-fade { opacity: 0 !important; transition: opacity 0.6s ease; }
+
+/* "Orion!" banner */
+.anki-sky-banner { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); background: #ffd84d; color: #4a3500; font-weight: 900; font-size: 1.05rem; padding: 6px 18px; border-radius: 999px; box-shadow: 0 4px 0 #c9a300, 0 10px 24px rgba(0, 0, 0, 0.35); pointer-events: none; white-space: nowrap; animation: skyBanner 1.9s cubic-bezier(0.34, 1.56, 0.64, 1) forwards; }
+@keyframes skyBanner { 0% { transform: translate(-50%, -50%) scale(0.3); opacity: 0; } 18% { transform: translate(-50%, -50%) scale(1.08); opacity: 1; } 28% { transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { transform: translate(-50%, -60%) scale(1); opacity: 0; } }
+.anki-sky-overlay .anki-plus-one { right: 18px; top: 44px; color: #ffd84d; font-weight: 900; font-size: 0.95rem; text-shadow: 0 2px 0 #8a6a00; }
+.anki-sky-overlay .anki-spark, .anki-sky-overlay .anki-spark-big { fill: #ffe68a; }
+.anki-orbit-break .anki-sky-svg { filter: grayscale(0.7) brightness(0.6); transition: filter 0.3s; }
+
+/* ── Shared header: mode switch (constellations ⇄ solar system) ── */
+.anki-orbit-mode { cursor: pointer; color: #aab3ff; font-size: 0.95rem; line-height: 1; padding: 0 2px; opacity: 0.8; }
+.anki-orbit-mode:hover { color: #ffd84d; opacity: 1; }
+
+/* ── Constellations, punchier and simpler: darker sky, bigger glowing stars, thicker neon lines, no progress bar ── */
+.anki-sky-overlay .anki-sky-bar { display: none; }
+.anki-sky-overlay .anki-sky-bar-label { margin-bottom: 0; }
+.anki-sky-line { stroke-width: 2.2; opacity: 0.95; filter: drop-shadow(0 0 3px rgba(143, 220, 255, 0.95)); }
+.anki-sky-star-glow { opacity: 0.4; filter: blur(3px); }
+.anki-sky-pop { animation: skyStarPop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both, skyStarFlash 0.9s ease-out both, skyStarPulse 3.2s 0.9s ease-in-out infinite; }
+@keyframes skyStarFlash { 0% { filter: brightness(2.6) drop-shadow(0 0 8px #fff); } 100% { filter: brightness(1); } }
+.anki-sky-pill { font-size: 0.9rem; padding: 2px 12px; }
+
+/* ── Solar system mode: near-black space, neon planets, glowing sun that grows and changes colour ── */
+.anki-sol-path { fill: none; stroke: var(--c, #4fe3ff); stroke-width: 0.5; opacity: 0.28; }
+.anki-sol-path-in { stroke-dasharray: 2 2; animation: solPathIn 1.2s ease-out both; }
+@keyframes solPathIn { 0% { opacity: 0.9; stroke-width: 1.6; } 100% { opacity: 0.28; stroke-width: 0.5; } }
+.anki-sol-glow { opacity: 0.28; filter: blur(2.5px); }
+.anki-sol-planet { filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.35)); }
+.anki-sol-shine { fill: #ffffff; opacity: 0.55; }
+.anki-sol-moon { fill: #e8ecff; filter: drop-shadow(0 0 1.5px #ffffff); }
+.anki-sol-moon-path { fill: none; stroke: rgba(232, 236, 255, 0.28); stroke-width: 0.35; }
+.anki-sol-ringg { opacity: 0.92; }
+.anki-sol-ring { fill: none; stroke-width: 0.9; opacity: 0.85; }
+.anki-sol-rock { fill: #b9a98c; opacity: 0.8; }
+.anki-sol-body, .anki-sol-moon, .anki-sol-ring, .anki-sol-rock { transform-box: fill-box; transform-origin: center; }
+.anki-sol-pop { animation: solPop 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) both, skyStarFlash 0.9s ease-out both; }
+@keyframes solPop { 0% { transform: scale(0); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+.anki-sol-sun { filter: drop-shadow(0 0 6px rgba(255, 220, 120, 0.9)); transition: r 0.6s ease, fill 0.8s ease; transform-box: fill-box; transform-origin: center; animation: solSunPulse 3s ease-in-out infinite; }
+@keyframes solSunPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+.anki-sol-kick { animation: solKick 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), solSunPulse 3s 0.5s ease-in-out infinite; }
+@keyframes solKick { 0% { transform: scale(1); } 40% { transform: scale(1.22); } 100% { transform: scale(1); } }
+.anki-sol-halo { opacity: 0.75; transform-box: fill-box; transform-origin: center; animation: solHalo 4.5s ease-in-out infinite; }
+@keyframes solHalo { 0%, 100% { transform: scale(1); opacity: 0.6; } 50% { transform: scale(1.12); opacity: 0.85; } }
+.anki-sol-num { font-size: 9px; font-weight: 900; fill: #2a1d00; font-family: 'Nunito', system-ui, sans-serif; }
+.anki-sol-flare { fill: none; stroke: #fff4c2; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: solFlare 1.2s ease-out forwards; }
+@keyframes solFlare { from { transform: scale(1); opacity: 1; } to { transform: scale(8); opacity: 0; } }
+.anki-sol-system { transform-box: view-box; transform-origin: 100px 100px; transition: transform 0.7s ease-in, opacity 0.7s ease-in; }
+.anki-sol-scatter { transform: scale(1.7); opacity: 0; }
+
+/* ── Solar system, simplified: each body stands on its own ── */
+.anki-sol-glow { opacity: 0.16; filter: blur(2px); }
+.anki-sol-path { opacity: 0.18; }
+.anki-sol-halo { opacity: 0.5; }
+.anki-sol-moon { fill: #dfe4ff; }
+.anki-sol-bump { animation: solBump 0.6s cubic-bezier(0.34, 1.56, 0.64, 1), skyStarFlash 0.8s ease-out; }
+@keyframes solBump { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
+
+/* ── Zoom-out ladder: galaxy (tilted spiral disc) and galaxy cluster ── */
+.anki-gal-star { filter: drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.7)); }
+.anki-gal-star, .anki-gal-mini { transform-box: fill-box; transform-origin: center; }
+.anki-gal-haze { opacity: 0.9; }
+.anki-gal-core { fill: #fff6dc; filter: drop-shadow(0 0 6px rgba(255, 236, 190, 0.95)); transform-box: fill-box; transform-origin: center; animation: solSunPulse 3.4s ease-in-out infinite; }
+.anki-gal-coreglow { transform-box: fill-box; transform-origin: center; animation: solHalo 5s ease-in-out infinite; }
+.anki-gal-mini { opacity: 0.9; filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.6)); }
+.anki-gal-cluster .anki-gal-coreglow { opacity: 0.8; }
+.anki-zoom-out { transform-box: view-box; transform-origin: 100px 100px; transform: scale(0.04); opacity: 0.85; transition: transform 1.3s cubic-bezier(0.6, 0, 0.3, 1), opacity 1.3s ease; }
+.anki-gal, .anki-sol-system { transform-box: view-box; transform-origin: 100px 100px; }
+.anki-comet-tail { stroke: #cfeeff; stroke-width: 1.2; stroke-linecap: round; opacity: 0.7; }
+.anki-comet-head { fill: #ffffff; filter: drop-shadow(0 0 3px #bfe8ff); }
+
+/* ── Progress ring: 100 ticks per scale, lit as you go; gold ticks are save points ── */
+.anki-sol-tick { stroke: rgba(170, 179, 255, 0.16); stroke-width: 1.1; stroke-linecap: round; transition: stroke 0.4s ease; }
+.anki-sol-tick.save { stroke: rgba(255, 216, 77, 0.35); stroke-width: 1.6; }
+.anki-sol-tick.on { stroke: #8fdcff; filter: drop-shadow(0 0 1.5px rgba(143, 220, 255, 0.9)); }
+.anki-sol-tick.on.save { stroke: #ffd84d; filter: drop-shadow(0 0 2px rgba(255, 216, 77, 0.9)); }
+
+/* ── Danger: the card is past its warning time, so the system dims, wobbles and flickers ── */
+.anki-sol-danger .anki-sky-svg { filter: saturate(0.55) brightness(0.8); transition: filter 0.4s ease; }
+.anki-sol-danger .anki-sol-sun, .anki-sol-danger .anki-gal-core { animation: solFlicker 0.45s steps(2, end) infinite; }
+@keyframes solFlicker { 0% { opacity: 1; } 50% { opacity: 0.55; } 100% { opacity: 1; } }
+.anki-sol-danger .anki-sol-system, .anki-sol-danger .anki-gal { animation: solWobble 0.6s ease-in-out infinite; }
+@keyframes solWobble { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-0.8px, 0.4px); } 75% { transform: translate(0.8px, -0.4px); } }
+.anki-sol-danger .anki-sol-tick.on { stroke: #ff8a7a; }
+.anki-sol-danger { border-color: #8a2b3a !important; }
+
+/* ── Shield: one hex-segmented force field around the centre ── */
+.anki-sol-shield-ico { color: rgba(143, 220, 255, 0.3); font-size: 0.85rem; line-height: 1; transition: color 0.4s ease, text-shadow 0.4s ease; }
+.anki-sol-shield-ico.on { color: #8fdcff; text-shadow: 0 0 6px rgba(143, 220, 255, 0.9); }
+.anki-sol-shield-ring { fill: rgba(143, 220, 255, 0.05); stroke: #8fdcff; stroke-width: 0.9; stroke-dasharray: 3.2 1.4; opacity: 0.75; filter: drop-shadow(0 0 2.5px rgba(143, 220, 255, 0.85)); }
+.anki-sol-shield-arc { fill: none; stroke: rgba(143, 220, 255, 0.55); stroke-width: 0.8; stroke-linecap: round; transition: stroke-dasharray 0.5s ease; }
+.anki-sol-shield { transform-box: view-box; transform-origin: 100px 100px; }
+.anki-sol-shield-up { animation: shieldUp 0.9s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes shieldUp { 0% { transform: scale(0.3); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+.anki-sol-shield-shatter { animation: shieldShatter 0.85s ease-out; }
+@keyframes shieldShatter { 0% { transform: scale(1); opacity: 1; filter: brightness(2.5); } 100% { transform: scale(2.4); opacity: 0; } }
+.anki-sol-shield-shatter .anki-sol-shield-ring { display: inline !important; stroke: #ffffff; }
+
+/* ── Supernova when the shield breaks ── */
+.anki-nova-flash { transform-box: fill-box; transform-origin: center; animation: novaFlash 1.4s cubic-bezier(0.2, 0.8, 0.3, 1) forwards; }
+@keyframes novaFlash { 0% { transform: scale(0.2); opacity: 1; } 25% { transform: scale(7); opacity: 1; } 100% { transform: scale(11); opacity: 0; } }
+.anki-nova-ring { fill: none; stroke: #fff3c4; stroke-width: 1.6; opacity: 0; transform-box: fill-box; transform-origin: center; animation: novaRing 1.3s ease-out forwards; }
+@keyframes novaRing { 0% { transform: scale(1); opacity: 0.95; stroke-width: 2.4; } 100% { transform: scale(14); opacity: 0; stroke-width: 0.3; } }
+.anki-nova-bit { animation: novaBit 1.3s cubic-bezier(0.15, 0.7, 0.3, 1) forwards; filter: drop-shadow(0 0 2px rgba(255, 220, 160, 0.9)); }
+@keyframes novaBit { from { transform: translate(0, 0); opacity: 1; } to { transform: translate(var(--dx), var(--dy)); opacity: 0; } }
+.anki-nova-hit { animation: novaHit 1.4s ease-out; }
+@keyframes novaHit { 0% { filter: brightness(3) saturate(0.4); } 30% { filter: brightness(1.8); opacity: 0.6; } 100% { filter: brightness(1); opacity: 1; } }
+.anki-nova-shake { animation: novaShake 0.65s cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+@keyframes novaShake { 10%, 90% { transform: translate(-2px, 1px); } 20%, 80% { transform: translate(4px, -2px); } 30%, 50%, 70% { transform: translate(-6px, 3px); } 40%, 60% { transform: translate(6px, -3px); } }
+
+/* ── Timer mode: streak number in the middle, a ring ticking down the card's time limit ── */
+.anki-tmr-overlay { width: 210px; }
+.anki-tmr-svg { background: radial-gradient(circle at 50% 45%, #1d2350 0%, #0a0c22 75%); }
+.anki-tmr-track { fill: none; stroke: rgba(170, 179, 255, 0.14); stroke-width: 9; }
+.anki-tmr-ring { fill: none; stroke: #58cc02; stroke-width: 9; stroke-linecap: round; transition: stroke-dasharray 0.1s linear, stroke 0.3s ease; filter: drop-shadow(0 0 4px rgba(88, 204, 2, 0.55)); }
+.anki-tmr-warn .anki-tmr-ring { stroke: #ffc800; filter: drop-shadow(0 0 5px rgba(255, 200, 0, 0.7)); }
+.anki-tmr-over .anki-tmr-ring { stroke: #ff4b4b; }
+.anki-tmr-paused .anki-tmr-ring { stroke: #6f7ad6; filter: none; }
+.anki-tmr-num { font-size: 52px; font-weight: 900; fill: #ffffff; font-family: 'Nunito', 'Varela Round', system-ui, sans-serif; transform-box: fill-box; transform-origin: center; }
+.anki-tmr-sub { font-size: 12px; font-weight: 800; fill: #9aa3e6; font-family: 'Nunito', system-ui, sans-serif; letter-spacing: 0.04em; }
+.anki-tmr-warn .anki-tmr-sub { fill: #ffc800; }
+.anki-tmr-over .anki-tmr-sub, .anki-tmr-over .anki-tmr-num { fill: #ff6b6b; }
+.anki-tmr-pop { animation: tmrPop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes tmrPop { 0% { transform: scale(1); } 40% { transform: scale(1.25); fill: #ffd84d; } 100% { transform: scale(1); } }
+.anki-tmr-refill { animation: tmrRefill 0.5s ease-out; }
+@keyframes tmrRefill { 0% { filter: brightness(2.2) drop-shadow(0 0 8px #ffffff); } 100% { filter: brightness(1); } }
+.anki-tmr-lost { animation: tmrLost 0.8s ease-out; }
+@keyframes tmrLost { 0% { fill: #ff4b4b; transform: scale(1.2); } 100% { fill: #ffffff; transform: scale(1); } }

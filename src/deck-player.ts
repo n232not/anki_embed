@@ -1324,7 +1324,7 @@ export class DeckPlayer {
 			if (prevType === 'work' && type !== 'work') doneUntil = Date.now() + 8000;
 			prevType = type;
 
-			clockEl.setText(done ? '✅' : isBreak ? '🌿' : '🍅');
+			clockEl.setText(done ? '✅' : isBreak ? '☕' : '🍎');
 			timeEl.setText(done ? 'done' : fmt(st.timeRemaining ?? 0));
 			modeEl.setText(done ? 'break' : isBreak ? 'break' : 'focus');
 			pill.setAttribute(
@@ -2170,7 +2170,7 @@ export class DeckPlayer {
 			this.isTimerPaused = false;
 			this.cardStartTime = Date.now() - this.timerPausedElapsedMs;
 			timerPill.removeClass('is-paused');
-			clockEl.setText('⏱️');
+			clockEl.setText('⌛');
 			timerPill.setAttribute('title', `Card timer: Warning at ${warningSec}s, Limit at ${limitSec}s (click to pause)`);
 			this.startCardTimer(timerPill, clockEl, timerTextEl, streakEl);
 		}
@@ -3702,7 +3702,7 @@ export class DeckPlayer {
 							: `Card timer: Warning at ${warningSec}s, Limit at ${limitSec}s (click to pause)`,
 					},
 				});
-				const clockEl = timerPill.createSpan({ cls: 'anki-timer-clock', text: this.isTimerPaused ? '⏸️' : '⏱️' });
+				const clockEl = timerPill.createSpan({ cls: 'anki-timer-clock', text: this.isTimerPaused ? '⏸️' : '⌛' });
 				const elapsedSoFar = this.getCardElapsedSec();
 				const timerTextEl = timerPill.createSpan({
 					cls: 'anki-timer-seconds',
@@ -4240,7 +4240,7 @@ export class DeckPlayer {
 			timerPill.removeClass('is-overtime');
 			timerPill.removeClass('is-paused');
 			timerPill.addClass('is-normal');
-			clockEl.setText('⏱️');
+			clockEl.setText('⌛');
 			timerTextEl.setText('0.0s');
 			streakEl.setText(`⚡ ${this.timeStreak}`);
 			this.startCardTimer(timerPill, clockEl, timerTextEl, streakEl);
@@ -5153,7 +5153,7 @@ ${normalizedCss}
 						: `Card timer: Warning at ${warningSec}s, Limit at ${limitSec}s (click to pause)`,
 				},
 			});
-			const clockEl = timerPill.createSpan({ cls: 'anki-timer-clock', text: this.isTimerPaused ? '⏸️' : '⏱️' });
+			const clockEl = timerPill.createSpan({ cls: 'anki-timer-clock', text: this.isTimerPaused ? '⏸️' : '⌛' });
 			const elapsedSoFar = this.getCardElapsedSec();
 			const timerTextEl = timerPill.createSpan({
 				cls: 'anki-timer-seconds',

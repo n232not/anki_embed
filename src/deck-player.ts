@@ -494,7 +494,7 @@ export class DeckPlayer {
 
 			// Tab pauses / resumes the card timer (when the timer pill is visible)
 			if (evt.key === 'Tab' && !evt.shiftKey) {
-				const pill = this.container.querySelector<HTMLElement>('.anki-embed-timer-pill');
+				const pill = this.container.querySelector<HTMLElement>('.anki-embed-timer-pill:not(.anki-fs-pomodoro-pill)');
 				if (!pill) return;   // timer off: leave Tab to move focus as usual
 				evt.preventDefault();
 				evt.stopPropagation();
@@ -2525,7 +2525,7 @@ export class DeckPlayer {
 				break;
 			}
 			case 'toggle_timer': {
-				const pill = this.container.querySelector<HTMLElement>('.anki-embed-timer-pill');
+				const pill = this.container.querySelector<HTMLElement>('.anki-embed-timer-pill:not(.anki-fs-pomodoro-pill)');
 				if (pill) {
 					pill.click();
 				}
@@ -4230,7 +4230,7 @@ export class DeckPlayer {
 	}
 
 	private restartCardTimerIfActive(): void {
-		const timerPill = this.container.querySelector<HTMLElement>('.anki-embed-timer-pill');
+		const timerPill = this.container.querySelector<HTMLElement>('.anki-embed-timer-pill:not(.anki-fs-pomodoro-pill)');
 		if (!timerPill) return;
 		const clockEl = timerPill.querySelector<HTMLElement>('.anki-timer-clock');
 		const timerTextEl = timerPill.querySelector<HTMLElement>('.anki-timer-seconds');

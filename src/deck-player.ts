@@ -1324,7 +1324,7 @@ export class DeckPlayer {
 			if (prevType === 'work' && type !== 'work') doneUntil = Date.now() + 8000;
 			prevType = type;
 
-			clockEl.setText(isBreak || done ? '☕' : '🍅');
+			clockEl.setText(done ? '✅' : isBreak ? '🌿' : '🍅');
 			timeEl.setText(done ? 'done' : fmt(st.timeRemaining ?? 0));
 			modeEl.setText(done ? 'break' : isBreak ? 'break' : 'focus');
 			pill.setAttribute(

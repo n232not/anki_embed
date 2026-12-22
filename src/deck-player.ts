@@ -26,6 +26,7 @@ import {
 } from './link-service';
 import { AnkiRemoteConfigModal } from './remote-modal';
 import { NoteSelectModal } from './note-modal';
+import { RecentlySuspendedModal, recordRecentlySuspendedCard } from './suspended-modal';
 import { TagSelectModal } from './tag-modal';
 import {
 	ANKI_FLAG_CONFIGS,
@@ -213,6 +214,7 @@ export class DeckPlayer {
 	private isFullView: boolean;
 	public isAnkiFullscreen: boolean = false;
 	private wasNativeFullscreen: boolean = false;
+	private fullscreenPlaceholder: Comment | null = null;
 	private activeSideNoteFile: TFile | null = null;
 	private activeSideNoteComponent: Component | null = null;
 
@@ -306,7 +308,7 @@ export class DeckPlayer {
 
 	private fullscreenChangeHandler = () => {
 		if (typeof document === 'undefined') return;
-		const isFs = document.fullscreenElement === this.container;
+		const isFs = document.fullscreenElement === this.container || document.fullscreenElement === document.documentElement;
 		if (!isFs && this.isAnkiFullscreen && this.wasNativeFullscreen) {
 			this.toggleAnkiFullscreen(false);
 		}
@@ -1288,14 +1290,26 @@ export class DeckPlayer {
 	/**
 	 * Mirror the TaskNotes pomodoro (mode + remaining time) in the fullscreen footer.
 	 * Notifications and the status-bar timer are hidden in Anki fullscreen, so this keeps
-	 * the timer visible while reviewing. Reads TaskNotes' own service; only pause/resume on click.
+	 * the timer visible while reviewing. Reads TaskNotes' own service; click to start/pause/resume.
 	 */
 	private renderTaskNotesPomodoroPill(parent: HTMLElement): void {
 		this.stopPomodoroWatcher();
 		if (!this.settings.showTaskNotesPomodoro) return;
-		const plugins = (this.app as unknown as { plugins?: { plugins?: Record<string, { pomodoroService?: any }> } } | undefined)
-			?.plugins?.plugins;
-		const svc = plugins?.tasknotes?.pomodoroService;
+		const plugins = (this.app as unknown as {
+			plugins?: {
+				plugins?: Record<string, {
+					pomodoroService?: any;
+					cacheManager?: { getTaskInfo?: (path: string) => Promise<unknown> };
+					settings?: {
+						pomodoroWorkDuration?: number;
+						pomodoroShortBreakDuration?: number;
+						pomodoroLongBreakDuration?: number;
+					};
+				}>;
+			};
+		} | undefined)?.plugins?.plugins;
+		const tnPlugin = plugins?.tasknotes;
+		const svc = tnPlugin?.pomodoroService;
 		if (!svc?.state) return;
 
 		const pill = parent.createDiv({ cls: 'anki-embed-timer-pill anki-fs-pomodoro-pill is-normal' });
@@ -1320,27 +1334,52 @@ export class DeckPlayer {
 				: st.nextSessionType === 'short-break' || st.nextSessionType === 'long-break';
 			const running = !!st.isRunning;
 			const done = Date.now() < doneUntil;
+			const mode = isBreak ? 'break' : 'focus';
+			const defaultMins = isBreak
+				? (st.nextSessionType === 'long-break'
+					? tnPlugin?.settings?.pomodoroLongBreakDuration ?? 15
+					: tnPlugin?.settings?.pomodoroShortBreakDuration ?? 5)
+				: (tnPlugin?.settings?.pomodoroWorkDuration ?? 25);
 
 			if (prevType === 'work' && type !== 'work') doneUntil = Date.now() + 8000;
 			prevType = type;
 
 			clockEl.setText(done ? '✅' : isBreak ? '☕' : '🍎');
-			timeEl.setText(done ? 'done' : fmt(st.timeRemaining ?? 0));
-			modeEl.setText(done ? 'break' : isBreak ? 'break' : 'focus');
+			timeEl.setText(done ? 'done' : fmt(st.timeRemaining ?? defaultMins * 60));
+			modeEl.setText(done ? 'break' : mode);
 			pill.setAttribute(
 				'title',
 				done
 					? 'Pomodoro finished — take a break'
-					: `TaskNotes pomodoro: ${isBreak ? 'break' : 'focus'} ${running ? 'running' : 'paused'} — click to ${running ? 'pause' : 'resume'}`,
+					: running
+						? `TaskNotes pomodoro: ${mode} running — click to pause`
+						: cs
+							? `TaskNotes pomodoro: ${mode} paused — click to resume`
+							: `TaskNotes pomodoro: click to start ${mode}`,
 			);
 			pill.classList.toggle('is-paused', !running && !done);
 			pill.classList.toggle('is-normal', running && !done);
 		};
 
 		pill.onclick = () => {
-			const st = svc.state;
-			if (st.isRunning) void svc.pausePomodoro?.();
-			else if (st.currentSession) void svc.resumePomodoro?.();
+			void (async () => {
+				const st = svc.state;
+				if (st.isRunning) {
+					await svc.pausePomodoro?.();
+				} else if (st.currentSession) {
+					await svc.resumePomodoro?.();
+				} else if (st.nextSessionType === 'short-break' || st.nextSessionType === 'long-break') {
+					await svc.startBreak?.(st.nextSessionType === 'long-break');
+				} else {
+					let task: unknown;
+					const chosenPath = localStorage.getItem('komo-focus-task') || '';
+					if (chosenPath && tnPlugin?.cacheManager?.getTaskInfo) {
+						try { task = await tnPlugin.cacheManager.getTaskInfo(chosenPath); } catch { /* ignore */ }
+					}
+					await svc.startPomodoro?.(task || undefined);
+				}
+				paint();
+			})();
 		};
 
 		paint();
@@ -2253,6 +2292,11 @@ export class DeckPlayer {
 			document.removeEventListener('keydown', this.documentKeydownHandler);
 			document.removeEventListener('fullscreenchange', this.fullscreenChangeHandler);
 		}
+		if (this.fullscreenPlaceholder?.parentNode) {
+			this.fullscreenPlaceholder.parentNode.insertBefore(this.container, this.fullscreenPlaceholder);
+			this.fullscreenPlaceholder.remove();
+			this.fullscreenPlaceholder = null;
+		}
 		this.closeFullscreenSideNote();
 		this.closeActiveLinksDropdown();
 		this.stopLiveSyncWatcher();
@@ -2649,22 +2693,48 @@ export class DeckPlayer {
 		await this.renderCurrentCard();
 	}
 
+	/**
+	 * Force Anki Desktop's open Reviewer GUI to reload its queue from SQLite after
+	 * suspend/unsuspend via AnkiConnect (otherwise Anki keeps returning the stale card).
+	 */
+	private async refreshLiveReviewer(deckName?: string, avoidCardId?: number): Promise<AnkiCardInfo | null> {
+		const targetDeck = this.config.deck || deckName;
+		this.lastUserActionTimestamp = Date.now();
+		if (!targetDeck) {
+			return await this.client.guiCurrentCard().catch(() => null);
+		}
+		await this.client.guiDeckReview(targetDeck).catch(() => false);
+		let nextCard = await this.client.guiCurrentCard().catch(() => null);
+		if (avoidCardId !== undefined && nextCard?.cardId === avoidCardId) {
+			// Anki Desktop held onto the suspended card in memory — bounce through overview to reset the reviewer
+			await this.client.guiDeckOverview(targetDeck).catch(() => false);
+			await this.client.guiDeckReview(targetDeck).catch(() => false);
+			nextCard = await this.client.guiCurrentCard().catch(() => null);
+		}
+		return nextCard;
+	}
+
 	private async suspendCurrentCard(): Promise<void> {
 		const card = this.cards[this.currentIndex];
 		if (!card) return;
 
+		this.lastUserActionTimestamp = Date.now();
+		if (this.isLiveSync) this.isReviewingLiveCard = true;
 		try {
 			await this.client.suspendCards([card.cardId]);
+			recordRecentlySuspendedCard(card.cardId);
 			new Notice(`⏸️ Card ${card.cardId} suspended`);
 		} catch (err: unknown) {
 			const msg = err instanceof Error ? err.message : String(err);
 			new Notice(`Failed to suspend card: ${msg}`);
+			if (this.isLiveSync) this.isReviewingLiveCard = false;
+			return;
 		}
 
 		if (this.isLiveSync) {
 			try {
-				const nextCard = await this.client.guiCurrentCard();
-				if (nextCard) {
+				const nextCard = await this.refreshLiveReviewer(card.deckName, card.cardId);
+				if (nextCard && nextCard.cardId !== card.cardId) {
 					this.cards = [nextCard];
 					this.currentIndex = 0;
 					this.showingAnswer = false;
@@ -2676,6 +2746,8 @@ export class DeckPlayer {
 				}
 			} catch {
 				// Fallback
+			} finally {
+				this.isReviewingLiveCard = false;
 			}
 		} else {
 			this.cards.splice(this.currentIndex, 1);
@@ -4835,7 +4907,13 @@ ${normalizedCss}
 				if (!this.showingAnswer) {
 					await this.client.guiShowAnswer();
 				}
-				const nextCard = await this.client.guiAnswerAndCurrentCard(ease);
+				let nextCard = await this.client.guiAnswerAndCurrentCard(ease);
+				if (nextCard && card && nextCard.cardId === card.cardId) {
+					const [isSusp] = await this.client.areSuspended([nextCard.cardId]).catch(() => [false]);
+					if (isSusp) {
+						nextCard = await this.refreshLiveReviewer(card.deckName, card.cardId);
+					}
+				}
 				this.showingAnswer = false;
 				if (nextCard) {
 					this.cards = [nextCard];
@@ -4881,10 +4959,15 @@ ${normalizedCss}
 		this.isAnkiFullscreen = target;
 
 		if (this.isAnkiFullscreen) {
+			if (typeof document !== 'undefined' && this.container.parentNode && this.container.parentNode !== document.body) {
+				this.fullscreenPlaceholder = document.createComment('anki-fs-placeholder');
+				this.container.parentNode.insertBefore(this.fullscreenPlaceholder, this.container);
+				document.body.appendChild(this.container);
+			}
 			this.container.addClass('is-anki-fullscreen');
 			this.container.addClass('is-full-view');
 			if (typeof document !== 'undefined' && !document.fullscreenElement) {
-				const targetEl = this.container;
+				const targetEl = document.documentElement;
 				if (targetEl.requestFullscreen) {
 					targetEl.requestFullscreen().then(() => {
 						this.wasNativeFullscreen = true;
@@ -4900,6 +4983,11 @@ ${normalizedCss}
 			this.container.removeClass('is-anki-fullscreen');
 			if (!this.isFullView) {
 				this.container.removeClass('is-full-view');
+			}
+			if (this.fullscreenPlaceholder?.parentNode) {
+				this.fullscreenPlaceholder.parentNode.insertBefore(this.container, this.fullscreenPlaceholder);
+				this.fullscreenPlaceholder.remove();
+				this.fullscreenPlaceholder = null;
 			}
 			if (typeof document !== 'undefined' && document.fullscreenElement) {
 				document.exitFullscreen().catch(() => {});
@@ -5031,6 +5119,24 @@ ${normalizedCss}
 			}
 		};
 		this.updateFullscreenTopPillLinks();
+
+		if (this.app) {
+			const searchNotesBtn = navPill.createEl('button', {
+				cls: 'anki-fs-nav-btn anki-fs-search',
+				text: 'Search',
+				attr: { title: 'Search notes and open side by side' },
+			});
+			searchNotesBtn.onclick = (e) => {
+				e.stopPropagation();
+				new NoteSelectModal(
+					this.app!,
+					(file) => {
+						void this.openFullscreenSideNote(file);
+					},
+					'Search notes to open side by side...',
+				).open();
+			};
+		}
 
 		const syncBtn = navPill.createEl('button', {
 			cls: 'anki-fs-nav-btn anki-fs-sync',
@@ -5241,21 +5347,37 @@ ${normalizedCss}
 		menu.addItem((item) => {
 			item.setTitle('Suspend card (@)')
 				.setIcon('slash')
-				.onClick(async () => {
-					try {
-						await this.client.suspendCards([card.cardId]);
-						new Notice('Card suspended');
-						this.currentIndex++;
-						this.showingAnswer = false;
-						const activeDeck = this.config.deck || card?.deckName;
-						void this.updateCounts(activeDeck);
-						await this.renderCurrentCard();
-					} catch (err: unknown) {
-						const msg = err instanceof Error ? err.message : String(err);
-						new Notice(`Failed to suspend card: ${msg}`);
-					}
+				.onClick(() => {
+					void this.suspendCurrentCard();
 				});
 		});
+
+		if (this.app) {
+			menu.addItem((item) => {
+				item.setTitle('Recently suspended (unsuspend)…')
+					.setIcon('history')
+					.onClick(() => {
+						new RecentlySuspendedModal(this.app!, this.client, () => {
+							const activeDeck = this.config.deck || card?.deckName;
+							if (this.isLiveSync) {
+								void this.refreshLiveReviewer(card?.deckName).then(async (nextCard) => {
+									if (nextCard) {
+										this.cards = [nextCard];
+										this.currentIndex = 0;
+										this.showingAnswer = false;
+										await this.updateCounts(this.config.deck || nextCard.deckName);
+										await this.renderCurrentCard();
+									} else if (activeDeck) {
+										void this.updateCounts(activeDeck);
+									}
+								});
+							} else if (activeDeck) {
+								void this.updateCounts(activeDeck);
+							}
+						}).open();
+					});
+			});
+		}
 
 		if (this.reviewHistory.length > 0) {
 			menu.addItem((item) => {
@@ -5690,6 +5812,33 @@ ${normalizedCss}
 					void this.suspendCurrentCard();
 				});
 		});
+
+		if (this.app) {
+			menu.addItem((item) => {
+				item.setTitle('Recently suspended (unsuspend)…')
+					.setIcon('history')
+					.onClick(() => {
+						new RecentlySuspendedModal(this.app!, this.client, () => {
+							const activeDeck = this.config.deck || card?.deckName;
+							if (this.isLiveSync) {
+								void this.refreshLiveReviewer(card?.deckName).then(async (nextCard) => {
+									if (nextCard) {
+										this.cards = [nextCard];
+										this.currentIndex = 0;
+										this.showingAnswer = false;
+										await this.updateCounts(this.config.deck || nextCard.deckName);
+										await this.renderCurrentCard();
+									} else if (activeDeck) {
+										void this.updateCounts(activeDeck);
+									}
+								});
+							} else if (activeDeck) {
+								void this.updateCounts(activeDeck);
+							}
+						}).open();
+					});
+			});
+		}
 
 		menu.addItem((item) => {
 			item.setTitle('Bury card')

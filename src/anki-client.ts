@@ -233,6 +233,10 @@ export class AnkiClient {
 		return await this.request<boolean[]>('areSuspended', { cards });
 	}
 
+	public async cardsModTime(cards: number[]): Promise<Array<{ cardId: number; mod: number }>> {
+		return await this.request<Array<{ cardId: number; mod: number }>>('cardsModTime', { cards });
+	}
+
 	public async areDue(cards: number[]): Promise<boolean[]> {
 		return await this.request<boolean[]>('areDue', { cards });
 	}

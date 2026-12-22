@@ -3678,3 +3678,62 @@ body:has(.anki-embed-container.is-anki-fullscreen) .suggestion-container {
 @keyframes tmrRefill { 0% { filter: brightness(2.2) drop-shadow(0 0 8px #ffffff); } 100% { filter: brightness(1); } }
 .anki-tmr-lost { animation: tmrLost 0.8s ease-out; }
 @keyframes tmrLost { 0% { fill: #ff4b4b; transform: scale(1.2); } 100% { fill: #ffffff; transform: scale(1); } }
+
+/* ── Recently Suspended Cards Modal ── */
+.anki-suspended-modal {
+	max-width: 640px;
+}
+.anki-suspended-title {
+	margin: 0 0 6px;
+}
+.anki-suspended-status {
+	font-size: 0.85em;
+	color: var(--text-muted);
+	margin-bottom: 10px;
+}
+.anki-suspended-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-height: 55vh;
+	overflow-y: auto;
+	padding-right: 4px;
+}
+.anki-suspended-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 10px 12px;
+	border-radius: 6px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+}
+.anki-suspended-row.is-unsuspended {
+	opacity: 0.55;
+}
+.anki-suspended-main {
+	flex: 1;
+	min-width: 0;
+}
+.anki-suspended-q {
+	font-size: 0.92em;
+	line-height: 1.35;
+	color: var(--text-normal);
+	word-break: break-word;
+}
+.anki-suspended-meta {
+	font-size: 0.76em;
+	color: var(--text-muted);
+	margin-top: 4px;
+}
+.anki-suspended-btn {
+	flex-shrink: 0;
+	font-size: 0.8em;
+	padding: 4px 10px;
+}
+.anki-suspended-footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 12px;
+}

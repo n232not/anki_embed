@@ -8,6 +8,7 @@ import { TagSelectModal } from './src/tag-modal';
 import { LinkedCardsManageModal } from './src/linked-cards-modal';
 import { AnkiImportModal } from './src/import-modal';
 import { AnkiRemoteConfigModal } from './src/remote-modal';
+import { RecentlySuspendedModal } from './src/suspended-modal';
 import { parseDeckConfig, parsePastedAnkiText } from './src/parser';
 import { buildAnkiTagQuery } from './src/card-html';
 import { getAutoSync } from './src/auto-sync';
@@ -405,6 +406,14 @@ export default class AnkiEmbedPlugin extends Plugin {
 					return;
 				}
 				void this.openLinkedCardsModal(activeFile);
+			},
+		});
+
+		this.addCommand({
+			id: 'recently-suspended-cards',
+			name: 'Recently suspended cards (unsuspend)',
+			callback: () => {
+				new RecentlySuspendedModal(this.app, this.client).open();
 			},
 		});
 

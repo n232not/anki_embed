@@ -4,24 +4,6 @@
 
 Review Anki flashcards inside Obsidian notes or a full workspace tab, link cards to notes, and sync offline markdown/cached decks via [AnkiConnect](https://git.sr.ht/~foosoft/anki-connect).
 
-## What's Changed from Original Anki Embed
-
-- **Cached Decks (Offline & Markdown):** Added `src/cached/` supporting both JSON snapshots of external Anki decks (`_data/anki-quiz/`) and Obsidian-native markdown decks (`Quiz/Decks/`, `#quiz` notes, or a configured **Cached deck folder**) with zero duplicate JSON copies.
-- **Two-Way Cached Sync + Auto-Sync:** Added `Sync cached deck with Anki` (creates missing `"Obsidian Quiz"` notes in Anki, pushes offline FSRS progress, pulls Anki-side reviews back) plus `src/auto-sync.ts` for interval/on-open AnkiWeb syncing.
-- **Obsidian-Native Inline Embed UI:** Redesigned inline ```` ```anki ```` note embeds with a compact header/footer, constant `300px` card height (keeping original Anki card CSS), a floating `↓` scroll indicator, and a direct **Open in Anki Browser** (`search`) header button.
-- **Streamlined Mirror vs Independent Mode:** Replaced multi-button deck-conflict prompts with a 2-choice **Mirror Anki** vs **Independent** flow, and auto-starts when Anki and Obsidian already have the same deck open.
-- **Card-to-Note Linking:** Link Anki cards directly to Obsidian notes via `linked-cards` frontmatter, `obsidian://anki-card?cardId=...` backlinks, or `anki-tags` (with hierarchical subtag matching), backed by a shared `findLinkedNotesForCard()` service in `src/link-service.ts`.
-
-## Images:
-<img width="3414" height="2164" alt="image" src="https://github.com/user-attachments/assets/a4b0ae13-6fc0-4407-9e4a-7cfae6236e44" />
-
-<img width="3420" height="2146" alt="image" src="https://github.com/user-attachments/assets/b0fc0785-3191-4034-8323-303fea086bd6" />
-
-<img width="3420" height="2088" alt="image" src="https://github.com/user-attachments/assets/0af0125f-fb78-432d-beb1-6ca6488dcf14" />
-
-
-
-
 ## Quick Start (60 seconds)
 
 1. Open **Anki** desktop with **AnkiConnect** installed (add-on code `2055492159`).

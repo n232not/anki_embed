@@ -798,7 +798,7 @@ learning_order: due-new-future
 	assert.ok(deckPlayerContent.includes('command-palette:open'), 'Handles command palette invocation');
 	assert.ok(deckPlayerContent.includes('switcher:open'), 'Handles quick switcher invocation');
 	assert.ok(deckPlayerContent.includes('Exit fullscreen mode (esc) to use Obsidian commands'), 'Notifies user to exit fullscreen for commands');
-	assert.ok(deckPlayerContent.includes('targetEl = this.container'), 'Native fullscreen is requested on container');
+	assert.ok(deckPlayerContent.includes('targetEl = document.documentElement'), 'Native fullscreen is requested on documentElement so modals stay visible');
 	assert.ok(cssContent.includes('z-index: 99999 !important;'), 'Fullscreen container has top z-index');
 	assert.ok(deckPlayerContent.includes("cls: 'anki-links-tag-badge', text: item.matchedTag"), 'Tagged notes badge does not include tag icon');
 	assert.ok(!deckPlayerContent.includes("cls: 'anki-links-tag-badge', text: `🏷️ ${item.matchedTag}`"), 'Does not prepend tag emoji inside tag badge');
